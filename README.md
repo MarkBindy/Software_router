@@ -224,9 +224,13 @@ y
 ```
 reboot
 ```
-# 更换国内镜像源（针对国内网络下载慢/挂掉）
+# 更换镜像源到国内清华大学（针对国内网络下载慢/挂掉）为了一键更换，用 SSH 连接软路由，执行：
 ```
-sed -i 's/downloads.openwrt.org/mirrors.cloud.tencent.com\/openwrt/g' /etc/apk/repositories
+sed -i 's_https\?://downloads.openwrt.org_https://mirrors.tuna.tsinghua.edu.cn/openwrt_' /etc/opkg/distfeeds.conf
+```
+# 安装中文语言
+```
+luci-i18n-base-zh-cn
 ```
 # 安装上传包内文件
 ```
