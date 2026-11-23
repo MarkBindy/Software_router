@@ -230,7 +230,8 @@ sed -i 's_https\?://downloads.openwrt.org_https://mirrors.tuna.tsinghua.edu.cn/o
 ```
 # 安装中文语言
 ```
-luci-i18n-base-zh-cn
+apk update
+apk add luci-i18n-base-zh-cn
 ```
 # 安装上传包内文件
 ```
