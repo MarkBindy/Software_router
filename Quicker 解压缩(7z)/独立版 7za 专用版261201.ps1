@@ -1,17 +1,17 @@
-﻿Add-Type -Name Win32HideConsole -Namespace Native -MemberDefinition '
-    [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-'
-$hwnd = [Native.Win32HideConsole]::GetConsoleWindow()
-if ($hwnd -ne [IntPtr]::Zero) {
-    [void][Native.Win32HideConsole]::ShowWindow($hwnd, 0)
-}
+﻿# =========V20161201=========
+# 一、压缩选项
+# - 压缩格式移除 WIM，只保留 ZIP、7z、TAR。
+# - 加密选项仅在 ZIP、7z 下启用,文件名加密仅在 7z 下启用；加密算法仅在 ZIP 下启用。
+# 二、解压格式
+# - 支持解压格式：7z、ZIP、TAR、GZ、BZ2、XZ、LZMA、CAB、.7z.001 分卷
+# - 不支持解压格式：RAR、ISO、WIM、Z、.tar.gz、.tar.bz2、.tar.xz、RAR 分卷、任意数字后缀
+# 以上格式范围依据 7za 独立版说明，而不是完整 7-Zip 的格式支持范围
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [void][System.Reflection.Assembly]::LoadWithPartialName("Microsoft.VisualBasic")
 
-$z7 = "C:\Program Files\7-Zip\7z.exe"
+$z7 = "C:\Users\Administrator\AppData\Local\Quicker\7-Zip\7za.exe"
 $z7Dir = Split-Path -Parent $z7
 $sfxModule = $null
 if (Test-Path -LiteralPath (Join-Path $z7Dir "7z.sfx")) {
