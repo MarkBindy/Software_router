@@ -1,11 +1,7 @@
-﻿Add-Type -Name Win32HideConsole -Namespace Native -MemberDefinition '
-    [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-'
-$hwnd = [Native.Win32HideConsole]::GetConsoleWindow()
-if ($hwnd -ne [IntPtr]::Zero) {
-    [void][Native.Win32HideConsole]::ShowWindow($hwnd, 0)
-}
+# =========V20161201=========
+# 解压识别完整安装版支持格式:RAR、ISO、WIM、ARJ、CAB、CHM、CPIO、RPM、DEB、LZH、DMG、VHD、VHDX、VMDK、Z、ZSTD 等
+# 增加 RAR 分卷、7z 分卷和 .001 分卷的首卷识别，避免把后续卷重复当作独立压缩包。
+# 压缩界面仍保留 ZIP、7z、TAR 三种创建格式，自解压仍只允许 7z
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
