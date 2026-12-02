@@ -1,4 +1,4 @@
-﻿# =========V20161201=========
+﻿# =========V20161202=========
 # 一、压缩选项
 # - 压缩格式移除 WIM，只保留 ZIP、7z、TAR。
 # - 加密选项仅在 ZIP、7z 下启用,文件名加密仅在 7z 下启用；加密算法仅在 ZIP 下启用。
@@ -7,11 +7,12 @@
 # - 不支持解压格式：RAR、ISO、WIM、Z、.tar.gz、.tar.bz2、.tar.xz、RAR 分卷、任意数字后缀
 # 以上格式范围依据 7za 独立版说明，而不是完整 7-Zip 的格式支持范围
 
+
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [void][System.Reflection.Assembly]::LoadWithPartialName("Microsoft.VisualBasic")
 
-$z7 = "C:\Users\Administrator\AppData\Local\Quicker\7-Zip\7za.exe"
+$z7 = "C:\Program Files\7-Zip\7z.exe"
 $z7Dir = Split-Path -Parent $z7
 $sfxModule = $null
 if (Test-Path -LiteralPath (Join-Path $z7Dir "7z.sfx")) {
@@ -1251,7 +1252,8 @@ if ($Mode -eq "MergeUnzip") {
                 Set-ProgressStatus -RowIndex $idx -StatusText $runningZipText
             } else {
                 $ext = [System.IO.Path]::GetExtension($fullPath)
-                if ($ext -notin @(".bat", ".zip", ".7z", ".tar", ".gz", ".bz2", ".xz", ".lzma", ".cab", ".exe") -and $itemName -notin @("Thumbs.db", "desktop.ini", ".DS_Store")) {
+                # 7-Zip 的 a（Add）命令可添加任意扩展名的普通文件；不按扩展名排除可执行文件或已有压缩包。
+                if ($itemName -notin @("Thumbs.db", "desktop.ini", ".DS_Store")) {
                     $validTargets.Add($fullPath)
                     $validIndices.Add($idx)
                     Set-ProgressStatus -RowIndex $idx -StatusText $runningZipText
@@ -1379,7 +1381,8 @@ if ($Mode -eq "MergeUnzip") {
             } else {
                 $baseName = [System.IO.Path]::GetFileNameWithoutExtension($fullPath)
                 $ext = [System.IO.Path]::GetExtension($fullPath)
-                if ($ext -notin @(".bat", ".zip", ".7z", ".tar", ".gz", ".bz2", ".xz", ".lzma", ".cab", ".exe") -and $itemName -notin @("Thumbs.db", "desktop.ini", ".DS_Store")) {
+                # 7-Zip 的 a（Add）命令可添加任意扩展名的普通文件；不按扩展名排除可执行文件或已有压缩包。
+                if ($itemName -notin @("Thumbs.db", "desktop.ini", ".DS_Store")) {
                     $targetBase = $baseName
                     $targetZip = Join-Path $itemDir ($targetBase + "." + $extName)
                     $skipDup = $false
