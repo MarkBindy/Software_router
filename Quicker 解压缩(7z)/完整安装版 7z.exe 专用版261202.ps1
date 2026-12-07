@@ -1,14 +1,14 @@
-# =========V20161202=========
+# =========V20161207=========
 # 解压识别完整安装版支持格式:RAR、ISO、WIM、ARJ、CAB、CHM、CPIO、RPM、DEB、LZH、DMG、VHD、VHDX、VMDK、Z、ZSTD 等
 # 增加 RAR 分卷、7z 分卷和 .001 分卷的首卷识别，避免把后续卷重复当作独立压缩包。
 # 压缩界面仍保留 ZIP、7z、TAR 三种创建格式，自解压仍只允许 7z
 
-
+$$
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [void][System.Reflection.Assembly]::LoadWithPartialName("Microsoft.VisualBasic")
 
-$z7 = "C:\Program Files\7-Zip\7z.exe"
+$z7 = '{z7Path}'.Trim()
 $z7Dir = Split-Path -Parent $z7
 $sfxModule = $null
 if (Test-Path -LiteralPath (Join-Path $z7Dir "7z.sfx")) {
