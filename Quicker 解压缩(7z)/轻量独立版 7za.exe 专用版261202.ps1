@@ -12,7 +12,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [void][System.Reflection.Assembly]::LoadWithPartialName("Microsoft.VisualBasic")
 
-$z7 = '{z7Path}'.Trim()
+$z7 = '{exePath}'.Trim()
 $z7Dir = Split-Path -Parent $z7
 $sfxModule = $null
 if (Test-Path -LiteralPath (Join-Path $z7Dir "7z.sfx")) {
