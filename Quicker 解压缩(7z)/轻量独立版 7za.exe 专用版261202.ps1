@@ -1,4 +1,4 @@
-﻿# =========V20161202=========
+﻿# =========V20161207=========
 # 一、压缩选项
 # - 压缩格式移除 WIM，只保留 ZIP、7z、TAR。
 # - 加密选项仅在 ZIP、7z 下启用,文件名加密仅在 7z 下启用；加密算法仅在 ZIP 下启用。
@@ -7,12 +7,12 @@
 # - 不支持解压格式：RAR、ISO、WIM、Z、.tar.gz、.tar.bz2、.tar.xz、RAR 分卷、任意数字后缀
 # 以上格式范围依据 7za 独立版说明，而不是完整 7-Zip 的格式支持范围
 
-
+$$
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [void][System.Reflection.Assembly]::LoadWithPartialName("Microsoft.VisualBasic")
 
-$z7 = "C:\Program Files\7-Zip\7z.exe"
+$z7 = '{z7Path}'.Trim()
 $z7Dir = Split-Path -Parent $z7
 $sfxModule = $null
 if (Test-Path -LiteralPath (Join-Path $z7Dir "7z.sfx")) {
