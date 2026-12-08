@@ -1,5 +1,5 @@
 $$
-# =========V20161207=========
+# =========V20161202=========
 # 解压识别完整安装版支持格式:RAR、ISO、WIM、ARJ、CAB、CHM、CPIO、RPM、DEB、LZH、DMG、VHD、VHDX、VMDK、Z、ZSTD 等
 # 增加 RAR 分卷、7z 分卷和 .001 分卷的首卷识别，避免把后续卷重复当作独立压缩包。
 # 压缩界面仍保留 ZIP、7z、TAR 三种创建格式，自解压仍只允许 7z
@@ -9,8 +9,51 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [void][System.Reflection.Assembly]::LoadWithPartialName("Microsoft.VisualBasic")
 
-$z7 = '{z7Path}'.Trim()
-$z7Dir = Split-Path -Parent $z7
+function Resolve-Complete7zExe {
+    param([string]$HintPath)
+    if (-not [string]::IsNullOrWhiteSpace($HintPath) -and (Test-Path -LiteralPath $HintPath -PathType Leaf)) {
+        $hintDir = Split-Path -Parent $HintPath
+        if (Test-Path -LiteralPath (Join-Path $hintDir "7z.dll") -PathType Leaf) {
+            return $HintPath
+        }
+    }
+    $regPaths = @(
+        'HKLM:\SOFTWARE\7-Zip',
+        'HKLM:\SOFTWARE\WOW6432Node\7-Zip',
+        'HKCU:\SOFTWARE\7-Zip'
+    )
+    foreach ($rp in $regPaths) {
+        if (Test-Path $rp) {
+            $p = (Get-ItemProperty $rp -ErrorAction SilentlyContinue).Path
+            if ($p) {
+                $candExe = Join-Path $p '7z.exe'
+                $candDll = Join-Path $p '7z.dll'
+                if ((Test-Path -LiteralPath $candExe -PathType Leaf) -and (Test-Path -LiteralPath $candDll -PathType Leaf)) {
+                    return $candExe
+                }
+            }
+        }
+    }
+    $fallbackDirs = @(
+        (Join-Path $env:ProgramFiles '7-Zip'),
+        (Join-Path ${env:ProgramFiles(x86)} '7-Zip'),
+        (Join-Path (Join-Path $env:LOCALAPPDATA 'Quicker') '7-Zip')
+    )
+    foreach ($fd in $fallbackDirs) {
+        if (-not [string]::IsNullOrWhiteSpace($fd)) {
+            $candExe = Join-Path $fd '7z.exe'
+            $candDll = Join-Path $fd '7z.dll'
+            if ((Test-Path -LiteralPath $candExe -PathType Leaf) -and (Test-Path -LiteralPath $candDll -PathType Leaf)) {
+                return $candExe
+            }
+        }
+    }
+    return $HintPath
+}
+
+$z7 = Resolve-Complete7zExe -HintPath ('{exePath}'.Trim())
+$z7Dir = if (-not [string]::IsNullOrWhiteSpace($z7)) { Split-Path -Parent $z7 } else { "" }
+$zFMHint = '{zFMPath}'.Trim()
 $sfxModule = $null
 if (Test-Path -LiteralPath (Join-Path $z7Dir "7z.sfx")) {
     $sfxModule = "7z.sfx"
@@ -18,14 +61,14 @@ if (Test-Path -LiteralPath (Join-Path $z7Dir "7z.sfx")) {
     $sfxModule = "7zCon.sfx"
 }
 
-$files = Get-Clipboard -Format FileDropList
-if (-not $files) {
-    exit 1
-}
-
 $titleText          = [regex]::Unescape("\u9009\u62e9\u64cd\u4f5c")
 $zipText            = [regex]::Unescape("\u538b\u7f29")
 $unzipText          = [regex]::Unescape("\u89e3\u538b\u5408\u5e76")
+$openMainText       = [regex]::Unescape("\u6253\u5f00\u4e3b\u7a0b\u5e8f")
+$no7zFMMsg          = [regex]::Unescape("\u65e0\u6cd5\u6253\u5f00\u4e3b\u7a0b\u5e8f\uff1a\u672a\u627e\u5230 7zFM.exe\uff0c\u8bf7\u786e\u8ba4\u5df2\u5b89\u88c5\u5b8c\u6574\u7248 7-Zip\u3002")
+$missing7zExeMsg    = [regex]::Unescape("\u65e0\u6cd5\u6267\u884c\u64cd\u4f5c\uff1a\u672a\u627e\u5230\u6838\u5fc3\u7a0b\u5e8f 7z.exe\uff0c\u8bf7\u91cd\u65b0\u9009\u62e9\u6216\u5b89\u88c5\u5b8c\u6574\u7248 7-Zip\u3002")
+$missing7zDllMsg    = [regex]::Unescape("\u65e0\u6cd5\u6267\u884c\u64cd\u4f5c\uff1a\u7f3a\u5c11\u5fc5\u9700\u8054\u52a8\u6587\u4ef6 7z.dll\uff0c\u5c06\u5bfc\u81f4\u65e0\u6cd5\u538b\u7f29\u6216\u89e3\u538b\u4efb\u4f55\u683c\u5f0f\u3002\u8bf7\u8865\u5168\u540c\u76ee\u5f55\u4e0b\u7684 7z.dll \u6216\u91cd\u65b0\u5b89\u88c5\u5b8c\u6574\u7248 7-Zip\u3002")
+$missingFMDllMsg    = [regex]::Unescape("\u65e0\u6cd5\u6253\u5f00\u4e3b\u7a0b\u5e8f\uff1a7zFM.exe \u540c\u76ee\u5f55\u4e0b\u7f3a\u5c11\u8054\u52a8\u6587\u4ef6 7z.dll\uff0c\u8bf7\u8865\u5168 7z.dll \u6216\u91cd\u65b0\u5b89\u88c5\u5b8c\u6574\u7248 7-Zip\u3002")
 $zipModeTitle       = [regex]::Unescape("\u9009\u62e9\u538b\u7f29\u65b9\u5f0f")
 $sepZipText         = [regex]::Unescape("\u5206\u522b\u538b\u7f29")
 $oneZipText         = [regex]::Unescape("\u5408\u5e76\u538b\u7f29")
@@ -292,6 +335,155 @@ function Show-TopMessage {
         $topOwner.Close()
         $topOwner.Dispose()
     }
+}
+
+function Find-7zFMPath {
+    if (-not [string]::IsNullOrWhiteSpace($zFMHint) -and
+        (Test-Path -LiteralPath $zFMHint -PathType Leaf) -and
+        [string]::Equals([IO.Path]::GetFileName($zFMHint), "7zFM.exe", [StringComparison]::OrdinalIgnoreCase)) {
+        $hintFMDir = Split-Path -Parent $zFMHint
+        if (Test-Path -LiteralPath (Join-Path $hintFMDir "7z.dll") -PathType Leaf) {
+            return $zFMHint
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($z7Dir)) {
+        $siblingFM = Join-Path $z7Dir "7zFM.exe"
+        if (Test-Path -LiteralPath $siblingFM -PathType Leaf) {
+            return $siblingFM
+        }
+    }
+
+    $regPaths = @(
+        'HKLM:\SOFTWARE\7-Zip',
+        'HKLM:\SOFTWARE\WOW6432Node\7-Zip',
+        'HKCU:\SOFTWARE\7-Zip'
+    )
+    foreach ($rp in $regPaths) {
+        if (Test-Path $rp) {
+            $p = (Get-ItemProperty $rp -ErrorAction SilentlyContinue).Path
+            if ($p) {
+                $cand = Join-Path $p '7zFM.exe'
+                if (Test-Path -LiteralPath $cand -PathType Leaf) {
+                    return $cand
+                }
+            }
+        }
+    }
+
+    $quickerDir = Join-Path $env:LOCALAPPDATA 'Quicker'
+    $knownFM = Join-Path (Join-Path $quickerDir '7-Zip') '7zFM.exe'
+    if (Test-Path -LiteralPath $knownFM -PathType Leaf) {
+        return $knownFM
+    }
+    if (Test-Path -LiteralPath $quickerDir -PathType Container) {
+        $hit = Get-ChildItem -LiteralPath $quickerDir -Filter '7zFM.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($hit) { return $hit.FullName }
+    }
+
+    $dirs = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($candidate in @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:USERPROFILE 'Downloads'))) {
+        if (-not [string]::IsNullOrWhiteSpace($candidate)) { $dirs.Add($candidate) }
+    }
+    foreach ($drive in [IO.DriveInfo]::GetDrives()) {
+        if (-not $drive.IsReady -or $drive.DriveType -in @([IO.DriveType]::CDRom, [IO.DriveType]::Network)) { continue }
+        $root = $drive.RootDirectory.FullName
+        $dirs.Add($root)
+        foreach ($sub in @('Tools','Software','Program','Green','Apps')) {
+            $candidate = Join-Path $root $sub
+            if (Test-Path -LiteralPath $candidate -PathType Container) { $dirs.Add($candidate) }
+        }
+    }
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($dir in $dirs) {
+        if (-not $seen.Add($dir) -or -not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+        $direct = Join-Path $dir '7zFM.exe'
+        if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
+        $hit = Get-ChildItem -LiteralPath $dir -Filter '7zFM.exe' -File -Depth 1 -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($hit) { return $hit.FullName }
+    }
+    return $null
+}
+
+function Open-7zMainProgram {
+    $z7FM = Find-7zFMPath
+    if ([string]::IsNullOrWhiteSpace($z7FM) -or -not (Test-Path -LiteralPath $z7FM -PathType Leaf)) {
+        Show-TopMessage -Message $no7zFMMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
+        return
+    }
+    $z7FMDir = Split-Path -Parent $z7FM
+    $fmDll = Join-Path $z7FMDir "7z.dll"
+    if (-not (Test-Path -LiteralPath $fmDll -PathType Leaf)) {
+        Show-TopMessage -Message ($missingFMDllMsg + "`r`n" + $z7FMDir) -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
+        return
+    }
+    Start-Process -FilePath $z7FM
+}
+
+function Assert-7zReadyBeforeAction {
+    if ([string]::IsNullOrWhiteSpace($z7) -or -not (Test-Path -LiteralPath $z7 -PathType Leaf)) {
+        Show-TopMessage -Message ($missing7zExeMsg + "`r`n" + $z7) -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Error)
+        return $false
+    }
+    $dllPath = Join-Path $z7Dir "7z.dll"
+    if (-not (Test-Path -LiteralPath $dllPath -PathType Leaf)) {
+        Show-TopMessage -Message ($missing7zDllMsg + "`r`n" + $z7Dir) -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Error)
+        return $false
+    }
+    return $true
+}
+
+function Format-7zFailureReason {
+    param(
+        [string]$BaseReason,
+        [object]$ExitCode,
+        [object[]]$OutputLines
+    )
+    $codeStr = if ($null -eq $ExitCode) { "null" } else { [string]$ExitCode }
+    $text = (($OutputLines | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ }) -join "`n").Trim()
+    $detail = $null
+    if ($text -match '(?i)can not load.*7z\.dll|cannot load.*7z\.dll|7z\.dll') {
+        $detail = [regex]::Unescape("\u7f3a\u5c11\u6216\u65e0\u6cd5\u52a0\u8f7d 7z.dll")
+    } elseif ($text -match '(?i)can not open the file as.*archive|cannot open the file as.*archive|is not archive') {
+        $detail = [regex]::Unescape("\u6587\u4ef6\u635f\u574f\u6216\u975e\u6709\u6548\u538b\u7f29\u5305")
+    } elseif ($text -match '(?i)data error|crc failed') {
+        $detail = [regex]::Unescape("\u6570\u636e\u6821\u9a8c\u9519\u8bef\uff08CRC\u5931\u8d25\u6216\u6587\u4ef6\u635f\u574f\uff09")
+    } elseif ($text -match '(?i)unsupported method') {
+        $detail = [regex]::Unescape("\u4e0d\u652f\u6301\u7684\u538b\u7f29\u7b97\u6cd5")
+    } elseif ($text -match '(?i)access is denied|being used by another process|sharing violation') {
+        $detail = [regex]::Unescape("\u6587\u4ef6\u88ab\u5360\u7528\u6216\u6743\u9650\u4e0d\u8db3")
+    } elseif ($text -match '(?i)there is not enough space|no space left') {
+        $detail = [regex]::Unescape("\u78c1\u76d8\u7a7a\u95f4\u4e0d\u8db3")
+    } elseif (-not [string]::IsNullOrWhiteSpace($text)) {
+        $errLines = @($text -split "[\r\n]+" | Where-Object { $_ -match '(?i)error|fail|cannot|can not|warning' } | Select-Object -Last 1)
+        if ($errLines.Count -gt 0) {
+            $detail = $errLines[0].Trim()
+        } else {
+            $allLines = @($text -split "[\r\n]+" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 1)
+            if ($allLines.Count -gt 0) { $detail = $allLines[0].Trim() }
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($detail)) {
+        if ($detail.Length -gt 80) { $detail = $detail.Substring(0, 80) + "..." }
+        return "$BaseReason [ExitCode=$codeStr]: $detail"
+    }
+    return "$BaseReason [ExitCode=$codeStr]"
+}
+
+$selectedCount = 0
+[void][int]::TryParse('{selectedCount}'.Trim(), [ref]$selectedCount)
+if ($selectedCount -le 0) {
+    Open-7zMainProgram
+    exit 0
+}
+
+if (-not (Assert-7zReadyBeforeAction)) {
+    exit 1
+}
+
+$files = Get-Clipboard -Format FileDropList
+if (-not $files) {
+    exit 1
 }
 
 function Convert-VolumeTo7zArg {
@@ -806,7 +998,7 @@ $idx = 0
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = $titleText
-$form.Size = New-Object System.Drawing.Size(300, 140)
+$form.Size = New-Object System.Drawing.Size(408, 140)
 $form.StartPosition = "CenterScreen"
 $form.TopMost = $true
 $form.FormBorderStyle = "FixedDialog"
@@ -814,22 +1006,33 @@ $form.MaximizeBox = $false
 $form.MinimizeBox = $false
 
 $btnZip = New-Object System.Windows.Forms.Button
-$btnZip.Location = New-Object System.Drawing.Point(35, 35)
+$btnZip.Location = New-Object System.Drawing.Point(25, 35)
 $btnZip.Size = New-Object System.Drawing.Size(100, 40)
 $btnZip.Text = $zipText
 $btnZip.Add_Click({ $form.Tag = "Zip"; $form.Close() })
 $form.Controls.Add($btnZip)
 
 $btnUnzip = New-Object System.Windows.Forms.Button
-$btnUnzip.Location = New-Object System.Drawing.Point(155, 35)
+$btnUnzip.Location = New-Object System.Drawing.Point(143, 35)
 $btnUnzip.Size = New-Object System.Drawing.Size(100, 40)
 $btnUnzip.Text = $unzipText
 $btnUnzip.Add_Click({ $form.Tag = "MergeUnzip"; $form.Close() })
 $form.Controls.Add($btnUnzip)
 
+$btnOpenMain = New-Object System.Windows.Forms.Button
+$btnOpenMain.Location = New-Object System.Drawing.Point(261, 35)
+$btnOpenMain.Size = New-Object System.Drawing.Size(105, 40)
+$btnOpenMain.Text = $openMainText
+$btnOpenMain.Add_Click({ $form.Tag = "OpenMain"; $form.Close() })
+$form.Controls.Add($btnOpenMain)
+
 [void]$form.ShowDialog()
 $Mode = $form.Tag
 if ([string]::IsNullOrEmpty($Mode)) {
+    exit 0
+}
+if ($Mode -eq "OpenMain") {
+    Open-7zMainProgram
     exit 0
 }
 
@@ -1084,7 +1287,7 @@ if ($Mode -eq "MergeUnzip") {
             if ($applyBatchPwd -and -not [string]::IsNullOrEmpty($batchPwd)) {
                 $usedBatchThisItem = $true
                 $z7Args = @("x", $fullPath, "-o$stageDir", "-y", ("-p" + $batchPwd))
-                $null = & $z7 @z7Args 2>&1
+                $last7zOutput = @(& $z7 @z7Args 2>&1)
                 $extractExitCode = $LASTEXITCODE
             } elseif ($isEncrypted7z) {
                 # 直接进入密码输入，不先用假密码试解压。
@@ -1092,7 +1295,7 @@ if ($Mode -eq "MergeUnzip") {
             } else {
                 # 未加密 7z：不传 -p 参数正常解压。
                 $z7Args = @("x", $fullPath, "-o$stageDir", "-y")
-                $null = & $z7 @z7Args 2>&1
+                $last7zOutput = @(& $z7 @z7Args 2>&1)
                 $extractExitCode = $LASTEXITCODE
             }
         } elseif ($isZipArchive) {
@@ -1104,6 +1307,7 @@ if ($Mode -eq "MergeUnzip") {
                 $z7Args = @("x", $fullPath, "-o$stageDir", "-mcp=936", "-y", "-p__TRY_NO_PWD__")
             }
             $zipOutput = @(& $z7 @z7Args 2>&1)
+            $last7zOutput = $zipOutput
             $extractExitCode = $LASTEXITCODE
             $zipText = ($zipOutput | ForEach-Object { [string]$_ }) -join "`n"
             $isPasswordRequired = ($zipText -match '(?i)wrong password|password is required|enter password|encrypted|密码|加密|密碼')
@@ -1111,6 +1315,7 @@ if ($Mode -eq "MergeUnzip") {
             # 其他完整格式先正常解压；仅当 7-Zip 明确报告密码/加密时才进入密码输入流程。
             $z7Args = @("x", $fullPath, "-o$stageDir", "-y")
             $otherOutput = @(& $z7 @z7Args 2>&1)
+            $last7zOutput = $otherOutput
             $extractExitCode = $LASTEXITCODE
             $otherText = ($otherOutput | ForEach-Object { [string]$_ }) -join "`n"
             $isPasswordRequired = ($otherText -match '(?i)wrong password|password is required|enter password|encrypted|密码|加密|密碼')
@@ -1124,7 +1329,7 @@ if ($Mode -eq "MergeUnzip") {
 
         $skipped = $false
         # 7z 未加密包解压失败时，不能误报密码错误；只有确认加密或原有格式探测失败才询问密码。
-        $shouldAskPassword = ($isZipArchive -or $isEncrypted7z -or $isPasswordRequired -or $usedBatchThisItem)
+        $shouldAskPassword = ($isEncrypted7z -or $isPasswordRequired)
         if ($extractExitCode -ne 0 -and $shouldAskPassword) {
             $firstAsk = $true
             while ($extractExitCode -ne 0) {
@@ -1178,7 +1383,7 @@ if ($Mode -eq "MergeUnzip") {
                 } else {
                     $z7ArgsRetry = @("x", $fullPath, "-o$stageDir", "-y", ("-p" + $tryPwd))
                 }
-                $null = & $z7 @z7ArgsRetry 2>&1
+                $last7zOutput = @(& $z7 @z7ArgsRetry 2>&1)
                 $extractExitCode = $LASTEXITCODE
 
                 if ($script:isStopped) {
@@ -1200,7 +1405,8 @@ if ($Mode -eq "MergeUnzip") {
             $results.Add("$idx $pkgName - $msg")
         } elseif ($extractExitCode -ne 0) {
             Remove-PermanentDir -TargetPath $stageDir
-            $msg = "$errMark $reasonUnzipErr"
+            $detailReason = Format-7zFailureReason -BaseReason $reasonUnzipErr -ExitCode $extractExitCode -OutputLines $last7zOutput
+            $msg = "$errMark $detailReason"
             Set-ProgressStatus -RowIndex $idx -StatusText $msg
             $results.Add("$idx $pkgName - $msg")
         } else {
@@ -1273,7 +1479,7 @@ if ($Mode -eq "MergeUnzip") {
 
         if ($validTargets.Count -gt 0 -and (-not $script:isStopped)) {
             $z7Args = Build-7zCompressArgs -Opts $zipOpts -OutArchivePath $outZip -InputPaths $validTargets.ToArray() -ExcludeSysFiles $true
-            & $z7 @z7Args
+            $last7zOutput = @(& $z7 @z7Args 2>&1)
 
             if ($script:isStopped) {
                 Remove-ArchiveAndVolumes -OutDir $outDir -BaseName $archiveBase -ExtName $extName
@@ -1296,9 +1502,10 @@ if ($Mode -eq "MergeUnzip") {
                 }
             } else {
                 Remove-ArchiveAndVolumes -OutDir $outDir -BaseName $archiveBase -ExtName $extName
+                $detailZipReason = Format-7zFailureReason -BaseReason $reasonZipErr -ExitCode $LASTEXITCODE -OutputLines $last7zOutput
                 foreach ($vIdx in $validIndices) {
                     $vName = Split-Path -Leaf ($files[$vIdx - 1].FullName.TrimEnd('\'))
-                    $msg = "$errMark $reasonZipErr"
+                    $msg = "$errMark $detailZipReason"
                     Set-ProgressStatus -RowIndex $vIdx -StatusText $msg
                     $results.Add("$vIdx $vName - $msg")
                 }
@@ -1364,7 +1571,7 @@ if ($Mode -eq "MergeUnzip") {
 
                 Set-ProgressStatus -RowIndex $idx -StatusText $runningZipText
                 $z7Args = Build-7zCompressArgs -Opts $zipOpts -OutArchivePath $targetZip -InputPaths @($fullPath) -ExcludeSysFiles $true
-                & $z7 @z7Args
+                $last7zOutput = @(& $z7 @z7Args 2>&1)
 
                 if ($script:isStopped) {
                     Remove-ArchiveAndVolumes -OutDir $itemDir -BaseName $targetBase -ExtName $extName
@@ -1380,7 +1587,8 @@ if ($Mode -eq "MergeUnzip") {
                     $results.Add("$idx $itemName - $okMark")
                 } else {
                     Remove-ArchiveAndVolumes -OutDir $itemDir -BaseName $targetBase -ExtName $extName
-                    $msg = "$errMark $reasonZipErr"
+                    $detailZipReason = Format-7zFailureReason -BaseReason $reasonZipErr -ExitCode $LASTEXITCODE -OutputLines $last7zOutput
+                    $msg = "$errMark $detailZipReason"
                     Set-ProgressStatus -RowIndex $idx -StatusText $msg
                     $results.Add("$idx $itemName - $msg")
                 }
@@ -1428,7 +1636,7 @@ if ($Mode -eq "MergeUnzip") {
 
                     Set-ProgressStatus -RowIndex $idx -StatusText $runningZipText
                     $z7Args = Build-7zCompressArgs -Opts $zipOpts -OutArchivePath $targetZip -InputPaths @($fullPath) -ExcludeSysFiles $false
-                    & $z7 @z7Args
+                    $last7zOutput = @(& $z7 @z7Args 2>&1)
 
                     if ($script:isStopped) {
                         Remove-ArchiveAndVolumes -OutDir $itemDir -BaseName $targetBase -ExtName $extName
@@ -1444,7 +1652,8 @@ if ($Mode -eq "MergeUnzip") {
                         $results.Add("$idx $itemName - $okMark")
                     } else {
                         Remove-ArchiveAndVolumes -OutDir $itemDir -BaseName $targetBase -ExtName $extName
-                        $msg = "$errMark $reasonZipErr"
+                        $detailZipReason = Format-7zFailureReason -BaseReason $reasonZipErr -ExitCode $LASTEXITCODE -OutputLines $last7zOutput
+                        $msg = "$errMark $detailZipReason"
                         Set-ProgressStatus -RowIndex $idx -StatusText $msg
                         $results.Add("$idx $itemName - $msg")
                     }
