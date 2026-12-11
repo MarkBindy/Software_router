@@ -1,1807 +1,2359 @@
-$$
-# =========V20261208-FIXED=========
-# 解压识别完整安装版支持格式:RAR、ISO、WIM、ARJ、CAB、CHM、CPIO、RPM、DEB、LZH、DMG、VHD、VHDX、VMDK、Z、ZSTD 等
-# 增加 RAR 分卷、7z 分卷和 .001 分卷的首卷识别，避免把后续卷重复当作独立压缩包。
-# 压缩界面仍保留 ZIP、7z、TAR 三种创建格式，自解压仍只允许 7z
-# 使用异步 Process + 关闭 StdIn + DoEvents，彻底解决大文件卡死、无法中断与密码提示挂起问题
-# 修复密码重试死循环、其他格式缺失批量密码、根目录父路径为空、设置弹窗重置、WinForms 句柄泄漏
-# 修复分卷识别、小数分卷校验、文件名非法字符校验、合并文件冲突异常处理及超长结果弹窗溢出
+# =========V20261211-LISTFILE-UTF8-CLEAN-FIX3=========
+# 1. 移除 sys:writeFile 依赖，兼容更广的 Quicker 版本
+# 2. 合并压缩时使用 $env:TEMP 下的临时 UTF-8 列表文件 + 7-Zip @listfile.txt -scsUTF-8，支持海量散落文件
+# 3. 退出或异常时自动清理临时列表文件，修正 Label 插值语法与结果汇总分列错位
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-[void][System.Reflection.Assembly]::LoadWithPartialName("Microsoft.VisualBasic")
 
-function Resolve-Complete7zExe {
-    param([string]$HintPath)
-    if (-not [string]::IsNullOrWhiteSpace($HintPath) -and (Test-Path -LiteralPath $HintPath -PathType Leaf)) {
-        $hintDir = Split-Path -Parent $HintPath
-        if (Test-Path -LiteralPath (Join-Path $hintDir "7z.dll") -PathType Leaf) {
-            return $HintPath
+$script:uiFont = New-Object System.Drawing.Font("Microsoft YaHei UI", 9.5)
+$script:activeMergeListFile = $null
+$script:resultSep = ":::"
+
+$rawExeHint  = if ($args.Count -ge 1 -and $null -ne $args[0]) { ([string]$args[0]).Trim() } else { "" }
+$rawZfmHint  = if ($args.Count -ge 2 -and $null -ne $args[1]) { ([string]$args[1]).Trim() } else { "" }
+$rawSelCount = if ($args.Count -ge 3 -and $null -ne $args[2]) { ([string]$args[2]).Trim() } else { "0" }
+$rawSelList  = if ($args.Count -ge 4 -and $null -ne $args[3]) { [string]$args[3] } else { "" }
+
+function Add-ResultRecord {
+    param(
+        [System.Collections.Generic.List[string]]$TargetList,
+        [string]$IndexText,
+        [string]$FileName,
+        [string]$StatusText
+    )
+    $cleanName = if ([string]::IsNullOrEmpty($FileName)) { "未知项目" } else { ($FileName -replace '[\r\n]+', ' ') }
+    $cleanStatus = if ($null -eq $StatusText) { "" } else { ($StatusText -replace '[\r\n]+', ' ') }
+    $TargetList.Add("$IndexText$($script:resultSep)$cleanName$($script:resultSep)$cleanStatus")
+}
+
+function Get-ResultStatusColor {
+    param(
+        [string]$StatusText,
+        [System.Drawing.Color]$DefaultColor
+    )
+    if ([string]::IsNullOrEmpty($StatusText)) { return $DefaultColor }
+    if ($StatusText.Contains($okMark)) {
+        return [System.Drawing.Color]::FromArgb(21, 128, 61)
+    } elseif ($StatusText.Contains($cancelMark) -or $StatusText -match '已取消解压|已终止|取消当前压缩包') {
+        return [System.Drawing.Color]::FromArgb(100, 116, 139)
+    } elseif ($StatusText.Contains($skipMark) -or $StatusText -match '跳过') {
+        return [System.Drawing.Color]::FromArgb(180, 83, 9)
+    } elseif ($StatusText.Contains($errMark)) {
+        return [System.Drawing.Color]::FromArgb(185, 28, 28)
+    }
+    return $DefaultColor
+}
+
+function Remove-TempMergeListFile {
+    param([string]$ListPath)
+    $target = if ([string]::IsNullOrWhiteSpace($ListPath)) { $script:activeMergeListFile } else { $ListPath }
+    if (-not [string]::IsNullOrWhiteSpace($target)) {
+        try {
+            if (Test-Path -LiteralPath $target -PathType Leaf) {
+                Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+            }
+        } catch {}
+        if ([string]::IsNullOrWhiteSpace($ListPath)) {
+            $script:activeMergeListFile = $null
         }
     }
-    $regPaths = @(
-        'HKLM:\SOFTWARE\7-Zip',
-        'HKLM:\SOFTWARE\WOW6432Node\7-Zip',
-        'HKCU:\SOFTWARE\7-Zip'
-    )
-    foreach ($rp in $regPaths) {
-        if (Test-Path -LiteralPath $rp) {
-            $p = (Get-ItemProperty -LiteralPath $rp -ErrorAction SilentlyContinue).Path
+}
+
+function New-Temp7zListFile {
+    param([string[]]$Paths)
+    $tempDir = [System.IO.Path]::GetTempPath()
+    $listPath = Join-Path $tempDir ("quicker_7z_merge_" + [guid]::NewGuid().ToString("N") + ".txt")
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $sw = New-Object System.IO.StreamWriter($listPath, $false, $utf8NoBom)
+    try {
+        foreach ($p in $Paths) {
             if (-not [string]::IsNullOrWhiteSpace($p)) {
-                $cleanP = $p.Trim().Trim('"')
-                $candExe = Join-Path $cleanP '7z.exe'
-                $candDll = Join-Path $cleanP '7z.dll'
+                $sw.WriteLine($p.Trim())
+            }
+        }
+    } finally {
+        $sw.Dispose()
+    }
+    $script:activeMergeListFile = $listPath
+    return $listPath
+}
+
+function Exit-Clean {
+    param([int]$Code = 0)
+    Remove-TempMergeListFile
+    try { if ($null -ne $script:uiFont) { $script:uiFont.Dispose() } } catch {}
+    exit $Code
+}
+
+try {
+    function Resolve-Complete7zExe {
+        param([string]$HintPath)
+        if (-not [string]::IsNullOrWhiteSpace($HintPath)) {
+            $cleanHint = $HintPath.Trim().Trim('"')
+            if ([string]::Equals([System.IO.Path]::GetFileName($cleanHint), "7z.exe", [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $cleanHint -PathType Leaf)) {
+                $hintDir = Split-Path -Parent $cleanHint
+                if (Test-Path -LiteralPath (Join-Path $hintDir "7z.dll") -PathType Leaf) {
+                    return $cleanHint
+                }
+            }
+        }
+        $regPaths = @(
+            'HKLM:\SOFTWARE\7-Zip',
+            'HKLM:\SOFTWARE\WOW6432Node\7-Zip',
+            'HKCU:\SOFTWARE\7-Zip'
+        )
+        foreach ($rp in $regPaths) {
+            if (Test-Path -LiteralPath $rp) {
+                $p = (Get-ItemProperty -LiteralPath $rp -ErrorAction SilentlyContinue).Path
+                if (-not [string]::IsNullOrWhiteSpace($p)) {
+                    $cleanP = $p.Trim().Trim('"')
+                    $candExe = Join-Path $cleanP '7z.exe'
+                    $candDll = Join-Path $cleanP '7z.dll'
+                    if ((Test-Path -LiteralPath $candExe -PathType Leaf) -and (Test-Path -LiteralPath $candDll -PathType Leaf)) {
+                        return $candExe
+                    }
+                }
+            }
+        }
+        $fallbackDirs = @(
+            (Join-Path $env:ProgramFiles '7-Zip'),
+            (Join-Path ${env:ProgramFiles(x86)} '7-Zip'),
+            (Join-Path (Join-Path $env:LOCALAPPDATA 'Quicker') '7-Zip')
+        )
+        foreach ($fd in $fallbackDirs) {
+            if (-not [string]::IsNullOrWhiteSpace($fd)) {
+                $candExe = Join-Path $fd '7z.exe'
+                $candDll = Join-Path $fd '7z.dll'
                 if ((Test-Path -LiteralPath $candExe -PathType Leaf) -and (Test-Path -LiteralPath $candDll -PathType Leaf)) {
                     return $candExe
                 }
             }
         }
-    }
-    $fallbackDirs = @(
-        (Join-Path $env:ProgramFiles '7-Zip'),
-        (Join-Path ${env:ProgramFiles(x86)} '7-Zip'),
-        (Join-Path (Join-Path $env:LOCALAPPDATA 'Quicker') '7-Zip')
-    )
-    foreach ($fd in $fallbackDirs) {
-        if (-not [string]::IsNullOrWhiteSpace($fd)) {
-            $candExe = Join-Path $fd '7z.exe'
-            $candDll = Join-Path $fd '7z.dll'
-            if ((Test-Path -LiteralPath $candExe -PathType Leaf) -and (Test-Path -LiteralPath $candDll -PathType Leaf)) {
-                return $candExe
-            }
-        }
-    }
-    return $HintPath
-}
-
-$rawExeHint = (@'
-{exePath}
-'@
-).Trim()
-$rawZfmHint = (@'
-{zFMPath}
-'@
-).Trim()
-$rawSelCount = (@'
-{selectedCount}
-'@
-).Trim()
-
-$z7 = Resolve-Complete7zExe -HintPath $rawExeHint
-$z7Dir = if (-not [string]::IsNullOrWhiteSpace($z7)) { Split-Path -Parent $z7 } else { "" }
-$zFMHint = $rawZfmHint
-$sfxModule = $null
-if (-not [string]::IsNullOrWhiteSpace($z7Dir)) {
-    if (Test-Path -LiteralPath (Join-Path $z7Dir "7z.sfx") -PathType Leaf) {
-        $sfxModule = "7z.sfx"
-    } elseif (Test-Path -LiteralPath (Join-Path $z7Dir "7zCon.sfx") -PathType Leaf) {
-        $sfxModule = "7zCon.sfx"
-    }
-}
-
-$titleText          = [regex]::Unescape("\u9009\u62e9\u64cd\u4f5c")
-$zipText            = [regex]::Unescape("\u538b\u7f29")
-$unzipText          = [regex]::Unescape("\u89e3\u538b\u5408\u5e76")
-$openMainText       = [regex]::Unescape("\u6253\u5f00\u4e3b\u7a0b\u5e8f")
-$no7zFMMsg          = [regex]::Unescape("\u65e0\u6cd5\u6253\u5f00\u4e3b\u7a0b\u5e8f\uff1a\u672a\u627e\u5230 7zFM.exe\uff0c\u8bf7\u786e\u8ba4\u5df2\u5b89\u88c5\u5b8c\u6574\u7248 7-Zip\u3002")
-$missing7zExeMsg    = [regex]::Unescape("\u65e0\u6cd5\u6267\u884c\u64cd\u4f5c\uff1a\u672a\u627e\u5230\u6838\u5fc3\u7a0b\u5e8f 7z.exe\uff0c\u8bf7\u91cd\u65b0\u9009\u62e9\u6216\u5b89\u88c5\u5b8c\u6574\u7248 7-Zip\u3002")
-$missing7zDllMsg    = [regex]::Unescape("\u65e0\u6cd5\u6267\u884c\u64cd\u4f5c\uff1a\u7f3a\u5c11\u5fc5\u9700\u8054\u52a8\u6587\u4ef6 7z.dll\uff0c\u5c06\u5bfc\u81f4\u65e0\u6cd5\u538b\u7f29\u6216\u89e3\u538b\u4efb\u4f55\u683c\u5f0f\u3002\u8bf7\u8865\u5168\u540c\u76ee\u5f55\u4e0b\u7684 7z.dll \u6216\u91cd\u65b0\u5b89\u88c5\u5b8c\u6574\u7248 7-Zip\u3002")
-$missingFMDllMsg    = [regex]::Unescape("\u65e0\u6cd5\u6253\u5f00\u4e3b\u7a0b\u5e8f\uff1a7zFM.exe \u540c\u76ee\u5f55\u4e0b\u7f3a\u5c11\u8054\u52a8\u6587\u4ef6 7z.dll\uff0c\u8bf7\u8865\u5168 7z.dll \u6216\u91cd\u65b0\u5b89\u88c5\u5b8c\u6574\u7248 7-Zip\u3002")
-$zipModeTitle       = [regex]::Unescape("\u9009\u62e9\u538b\u7f29\u65b9\u5f0f")
-$sepZipText         = [regex]::Unescape("\u5206\u522b\u538b\u7f29")
-$oneZipText         = [regex]::Unescape("\u5408\u5e76\u538b\u7f29")
-$zipNamePrompt      = [regex]::Unescape("\u8f93\u5165\u5408\u5e76\u538b\u7f29\u5305\u540d\u79f0\uff08\u4e0d\u542b\u540e\u7f00\uff09")
-$dupNameMsg         = [regex]::Unescape("\u5df2\u5b58\u5728\u540c\u540d\u538b\u7f29\u5305\uff0c\u8bf7\u91cd\u65b0\u8f93\u5165\u6216\u52a0\u540e\u7f00")
-$invalidNameMsg     = [regex]::Unescape("\u6587\u4ef6\u540d\u5305\u542b\u975e\u6cd5\u5b57\u7b26\u6216\u683c\u5f0f\u65e0\u6548\uff0c\u8bf7\u91cd\u65b0\u8f93\u5165\u3002")
-$noClipboardMsg     = [regex]::Unescape("\u672a\u83b7\u53d6\u5230\u9009\u4e2d\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\uff0c\u8bf7\u91cd\u65b0\u9009\u62e9\u540e\u518d\u8bd5\u3002")
-$sepDupPrompt       = [regex]::Unescape("\u5df2\u5b58\u5728\u540c\u540d\u538b\u7f29\u5305\uff0c\u8bf7\u8f93\u5165\u65b0\u540d\u79f0\u6216\u52a0\u540e\u7f00\uff08\u7559\u7a7a\u6216\u53d6\u6d88\u5219\u8df3\u8fc7\uff09")
-$okBtnText          = [regex]::Unescape("\u786e\u5b9a")
-$cancelBtnText      = [regex]::Unescape("\u53d6\u6d88")
-$cancelMsg          = [regex]::Unescape("\u5df2\u53d6\u6d88\u5408\u5e76\u538b\u7f29")
-$noValidMsg         = [regex]::Unescape("\u6ca1\u6709\u53ef\u538b\u7f29\u7684\u6709\u6548\u6587\u4ef6")
-$needPwdPrompt      = [regex]::Unescape("\u8be5\u538b\u7f29\u5305\u9700\u8981\u5bc6\u7801\uff0c\u8bf7\u8f93\u5165\u5bc6\u7801\uff08\u7559\u7a7a\u6216\u53d6\u6d88\u5219\u8df3\u8fc7\uff09")
-$wrongPwdMsg        = [regex]::Unescape("\u5bc6\u7801\u9519\u8bef\uff0c\u8bf7\u91cd\u65b0\u8f93\u5165")
-$retryPwdPrompt     = [regex]::Unescape("\u8bf7\u91cd\u65b0\u8f93\u5165\u5bc6\u7801\uff08\u7559\u7a7a\u6216\u53d6\u6d88\u5219\u8df3\u8fc7\uff09")
-$applyAllPwdText    = [regex]::Unescape("\u5c06\u6b64\u5bc6\u7801\u5e94\u7528\u5230\u540e\u7eed\u5168\u90e8\u538b\u7f29\u5305")
-$tipTitle           = [regex]::Unescape("\u63d0\u793a")
-
-# 压缩选项窗口文案
-$addZipTitle        = [regex]::Unescape("\u6dfb\u52a0\u5230\u538b\u7f29\u5305")
-$fmtLabelText       = [regex]::Unescape("\u538b\u7f29\u683c\u5f0f(F):")
-$lvlLabelText       = [regex]::Unescape("\u538b\u7f29\u7b49\u7ea7(L):")
-$methodLabelText    = [regex]::Unescape("\u538b\u7f29\u65b9\u6cd5(M):")
-$threadsLabelText   = "CPU " + [regex]::Unescape("\u7ebf\u7a0b\u6570:")
-$memUseLabelText    = [regex]::Unescape("\u538b\u7f29\u6240\u9700\u5185\u5b58:")
-$volLabelText       = [regex]::Unescape("\u5206\u5377\u5927\u5c0f\uff0c\u5b57\u8282(V):")
-$optGroupText       = [regex]::Unescape("\u9009\u9879")
-$sfxOptText         = [regex]::Unescape("\u521b\u5efa\u81ea\u89e3\u538b\u7a0b\u5e8f(X)")
-$shareOptText       = [regex]::Unescape("\u538b\u7f29\u5171\u4eab\u6587\u4ef6")
-$delSrcOptText      = [regex]::Unescape("\u64cd\u4f5c\u5b8c\u6210\u540e\u5220\u9664\u6e90\u6587\u4ef6")
-$encGroupText       = [regex]::Unescape("\u52a0\u5bc6")
-$pwd1LabelText      = [regex]::Unescape("\u8f93\u5165\u5bc6\u7801:")
-$pwd2LabelText      = [regex]::Unescape("\u91cd\u65b0\u8f93\u5165:")
-$showPwdText        = [regex]::Unescape("\u663e\u793a\u5bc6\u7801(S)")
-$encAlgLabelText    = [regex]::Unescape("\u52a0\u5bc6\u7b97\u6cd5:")
-$encHeaderText      = [regex]::Unescape("\u52a0\u5bc6\u6587\u4ef6\u540d(N)")
-$pwdMismatchMsg     = [regex]::Unescape("\u4e24\u6b21\u8f93\u5165\u7684\u5bc6\u7801\u4e0d\u4e00\u81f4\uff0c\u8bf7\u91cd\u65b0\u8f93\u5165")
-
-# 进度框与结果文案
-$progTitle          = [regex]::Unescape("\u4efb\u52a1\u8fdb\u5ea6")
-$colIdxText         = [regex]::Unescape("\u5e8f\u53f7")
-$colNameText        = [regex]::Unescape("\u6587\u4ef6\u540d")
-$colStatusText      = [regex]::Unescape("\u72b6\u6001")
-$pauseBtnText       = [regex]::Unescape("\u6682\u505c")
-$resumeBtnText      = [regex]::Unescape("\u6062\u590d")
-$stopBtnText        = [regex]::Unescape("\u7ec8\u6b62\u7ed3\u675f")
-
-$waitStatusText     = [regex]::Unescape("\u7b49\u5f85\u4e2d")
-$pausedStatusText   = [regex]::Unescape("\u5df2\u6682\u505c")
-$runningUnzipText   = [regex]::Unescape("\u6b63\u5728\u89e3\u538b...")
-$waitPwdStatusText  = [regex]::Unescape("\u7b49\u5f85\u8f93\u5165\u5bc6\u7801...")
-$runningZipText     = [regex]::Unescape("\u6b63\u5728\u538b\u7f29...")
-$waitNameStatusText = [regex]::Unescape("\u7b49\u5f85\u91cd\u65b0\u547d\u540d...")
-
-$okMark             = [regex]::Unescape("\u2705")
-$errMark            = [regex]::Unescape("\u274c")
-$reasonPwdOrSkip    = [regex]::Unescape("\u8df3\u8fc7\uff08\u5bc6\u7801\u9519\u8bef\u6216\u7559\u7a7a\uff09")
-$reasonNotArchive   = [regex]::Unescape("\u8df3\u8fc7\uff08\u975e\u538b\u7f29\u5305\u6216\u4e0d\u652f\u6301\u7684\u683c\u5f0f\uff09")
-$reasonFilterSkip   = [regex]::Unescape("\u8df3\u8fc7\uff08\u8fc7\u6ee4\u9879\u76ee\uff09")
-$reasonDupSkip      = [regex]::Unescape("\u8df3\u8fc7\uff08\u5df2\u5b58\u5728\u540c\u540d\u538b\u7f29\u5305\uff09")
-$reasonStopped      = [regex]::Unescape("\u5df2\u7ec8\u6b62\uff08\u7528\u6237\u7ec8\u6b62\u4efb\u52a1\uff09")
-$reasonZipErr       = [regex]::Unescape("\u538b\u7f29\u51fa\u9519\uff087-Zip\u8fd4\u56de\u5f02\u5e38\uff09")
-$reasonUnzipErr     = [regex]::Unescape("\u89e3\u538b\u51fa\u9519\uff087-Zip\u8fd4\u56de\u5f02\u5e38\uff09")
-$reasonMoveErr      = [regex]::Unescape("\u89e3\u538b\u6210\u529f\u4f46\u79fb\u52a8\u6587\u4ef6\u5931\u8d25")
-$reasonDelSrcErr    = [regex]::Unescape("\uff08\u6ce8\u610f\uff1a\u6e90\u6587\u4ef6\u5220\u9664\u5931\u8d25\uff09")
-$defaultArchiveName = [regex]::Unescape("\u5408\u5e76\u538b\u7f29")
-
-function Get-SafeParentDir {
-    param([string]$Path)
-    if ([string]::IsNullOrWhiteSpace($Path)) { return "" }
-    $trimmed = $Path.TrimEnd('\')
-    if ($trimmed -match '^[A-Za-z]:$') {
-        return ($trimmed + '\')
-    }
-    $parent = Split-Path -Parent $trimmed
-    if ([string]::IsNullOrWhiteSpace($parent)) {
-        return ($trimmed + '\')
-    }
-    return $parent
-}
-
-function Test-ValidFileName {
-    param([string]$Name)
-    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
-    $n = $Name.Trim()
-    if ($n -eq '.' -or $n -eq '..') { return $false }
-    $invalidChars = [System.IO.Path]::GetInvalidFileNameChars()
-    if ($n.IndexOfAny($invalidChars) -ge 0) { return $false }
-    return $true
-}
-
-function Get-MemoryStatsMB {
-    $totalMB = 0
-    $freeMB = 0
-    try {
-        $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
-        $totalMB = [math]::Round(($os.TotalVisibleMemorySize * 1KB) / 1MB, 0)
-        $freeMB  = [math]::Round(($os.FreePhysicalMemory * 1KB) / 1MB, 0)
-    } catch {
-        try {
-            $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
-            $totalMB = [math]::Round($cs.TotalPhysicalMemory / 1MB, 0)
-            $freeMB  = [math]::Round($totalMB * 0.5, 0)
-        } catch {
-            $totalMB = 8192
-            $freeMB  = 4096
-        }
-    }
-    return @{
-        TotalMB = [int]$totalMB
-        FreeMB  = [int]$freeMB
-    }
-}
-
-function Test-IsSupportedArchiveFile {
-    param(
-        [string]$FullPath,
-        [bool]$IsDirectory
-    )
-    if ($IsDirectory) { return $false }
-    $name = (Split-Path -Leaf $FullPath).ToLowerInvariant()
-    if ([string]::IsNullOrEmpty($name) -or (-not $name.Contains("."))) { return $false }
-
-    # 多卷格式只接受首卷，避免重复处理后续卷
-    if ($name -match '\.7z\.[0-9]{3,}$') { return ($name -match '\.7z\.0+1$') }
-    if ($name -match '\.part[0-9]+\.rar$') { return ($name -match '\.part0*1\.rar$') }
-    if ($name -match '\.r[0-9]{2}$') {
-        $rarMain = [System.Text.RegularExpressions.Regex]::Replace($FullPath, '\.r[0-9]{2}$', '.rar', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
-        if (Test-Path -LiteralPath $rarMain -PathType Leaf) { return $false }
-        return ($name -match '\.r00$')
-    }
-    if ($name -match '\.[0-9]{3,}$') { return ($name -match '\.0+1$') }
-
-    $supportedExts = @(
-        ".7z", ".zip", ".zipx", ".rar", ".arj", ".cab", ".chm", ".chw", ".chi", ".chq",
-        ".cpio", ".cramfs", ".dmg", ".ext", ".ext2", ".ext3", ".ext4", ".fat", ".gpt",
-        ".hfs", ".hfsx", ".hxs", ".hxi", ".hxr", ".hxq", ".hxw", ".lit", ".ihex",
-        ".iso", ".lzh", ".lha", ".lzma", ".mbr", ".mslz", ".mub", ".msi", ".msp",
-        ".doc", ".xls", ".ppt", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".epub", ".jar", ".xpi",
-        ".nsis", ".exe", ".ntfs", ".rpm", ".ppmd", ".qcow",
-        ".qcow2", ".qcow2c", ".squashfs", ".udf", ".scap", ".uefif", ".vdi", ".vhd",
-        ".vhdx", ".vmdk", ".xar", ".pkg", ".z", ".taz", ".zst", ".tzst", ".b64", ".img",
-        ".ar", ".a", ".deb", ".lib", ".tar", ".gz", ".gzip", ".tgz", ".bz2", ".bzip2",
-        ".tbz", ".tbz2", ".xz", ".txz", ".wim", ".swm", ".esd", ".apfs", ".apm"
-    )
-    foreach ($ext in $supportedExts) {
-        if ($name.EndsWith($ext)) { return $true }
-    }
-    return $false
-}
-
-function Show-TopInputBox {
-    param(
-        [string]$Prompt,
-        [string]$Title,
-        [string]$DefaultValue = ""
-    )
-    $inForm = New-Object System.Windows.Forms.Form
-    try {
-        $inForm.Text = $Title
-        $inForm.Size = New-Object System.Drawing.Size(390, 180)
-        $inForm.StartPosition = "CenterScreen"
-        $inForm.TopMost = $true
-        $inForm.FormBorderStyle = "FixedDialog"
-        $inForm.MaximizeBox = $false
-        $inForm.MinimizeBox = $false
-
-        $lbl = New-Object System.Windows.Forms.Label
-        $lbl.Location = New-Object System.Drawing.Point(18, 16)
-        $lbl.Size = New-Object System.Drawing.Size(345, 34)
-        $lbl.Text = $Prompt
-        $inForm.Controls.Add($lbl)
-
-        $txt = New-Object System.Windows.Forms.TextBox
-        $txt.Location = New-Object System.Drawing.Point(18, 54)
-        $txt.Size = New-Object System.Drawing.Size(340, 26)
-        $txt.Text = $DefaultValue
-        $inForm.Controls.Add($txt)
-
-        $btnOk = New-Object System.Windows.Forms.Button
-        $btnOk.Location = New-Object System.Drawing.Point(182, 96)
-        $btnOk.Size = New-Object System.Drawing.Size(82, 32)
-        $btnOk.Text = $okBtnText
-        $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::OK
-        $inForm.Controls.Add($btnOk)
-
-        $btnCancel = New-Object System.Windows.Forms.Button
-        $btnCancel.Location = New-Object System.Drawing.Point(276, 96)
-        $btnCancel.Size = New-Object System.Drawing.Size(82, 32)
-        $btnCancel.Text = $cancelBtnText
-        $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
-        $inForm.Controls.Add($btnCancel)
-
-        $inForm.AcceptButton = $btnOk
-        $inForm.CancelButton = $btnCancel
-
-        $inForm.Add_Shown({
-            $inForm.Activate()
-            $txt.Focus()
-            $txt.SelectAll()
-        })
-
-        $dr = $inForm.ShowDialog()
-        if ($dr -eq [System.Windows.Forms.DialogResult]::OK) {
-            return $txt.Text
-        }
         return $null
-    } finally {
-        $inForm.Dispose()
-    }
-}
-
-function Show-UnzipPasswordDialog {
-    param(
-        [string]$Prompt,
-        [string]$Title,
-        [bool]$DefaultApplyAll = $false
-    )
-    $pwdForm = New-Object System.Windows.Forms.Form
-    try {
-        $pwdForm.Text = $Title
-        $pwdForm.Size = New-Object System.Drawing.Size(420, 215)
-        $pwdForm.StartPosition = "CenterScreen"
-        $pwdForm.TopMost = $true
-        $pwdForm.FormBorderStyle = "FixedDialog"
-        $pwdForm.MaximizeBox = $false
-        $pwdForm.MinimizeBox = $false
-
-        $lbl = New-Object System.Windows.Forms.Label
-        $lbl.Location = New-Object System.Drawing.Point(18, 14)
-        $lbl.Size = New-Object System.Drawing.Size(375, 38)
-        $lbl.Text = $Prompt
-        $pwdForm.Controls.Add($lbl)
-
-        $txt = New-Object System.Windows.Forms.TextBox
-        $txt.Location = New-Object System.Drawing.Point(18, 58)
-        $txt.Size = New-Object System.Drawing.Size(370, 26)
-        $txt.Text = ""
-        $pwdForm.Controls.Add($txt)
-
-        $chkAll = New-Object System.Windows.Forms.CheckBox
-        $chkAll.Location = New-Object System.Drawing.Point(18, 92)
-        $chkAll.Size = New-Object System.Drawing.Size(360, 24)
-        $chkAll.Text = $applyAllPwdText
-        $chkAll.Checked = $DefaultApplyAll
-        $pwdForm.Controls.Add($chkAll)
-
-        $btnOk = New-Object System.Windows.Forms.Button
-        $btnOk.Location = New-Object System.Drawing.Point(212, 128)
-        $btnOk.Size = New-Object System.Drawing.Size(84, 32)
-        $btnOk.Text = $okBtnText
-        $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::OK
-        $pwdForm.Controls.Add($btnOk)
-
-        $btnCancel = New-Object System.Windows.Forms.Button
-        $btnCancel.Location = New-Object System.Drawing.Point(304, 128)
-        $btnCancel.Size = New-Object System.Drawing.Size(84, 32)
-        $btnCancel.Text = $cancelBtnText
-        $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
-        $pwdForm.Controls.Add($btnCancel)
-
-        $pwdForm.AcceptButton = $btnOk
-        $pwdForm.CancelButton = $btnCancel
-
-        $pwdForm.Add_Shown({
-            $pwdForm.Activate()
-            $txt.Focus()
-        })
-
-        $dr = $pwdForm.ShowDialog()
-        return @{
-            Cancelled = ($dr -ne [System.Windows.Forms.DialogResult]::OK)
-            Password  = $txt.Text
-            ApplyAll  = [bool]$chkAll.Checked
-        }
-    } finally {
-        $pwdForm.Dispose()
-    }
-}
-
-function Show-TopMessage {
-    param(
-        [string]$Message,
-        [string]$Title = $tipTitle,
-        [System.Windows.Forms.MessageBoxIcon]$Icon = [System.Windows.Forms.MessageBoxIcon]::Information
-    )
-    $topOwner = New-Object System.Windows.Forms.Form
-    $topOwner.TopMost = $true
-    $topOwner.ShowInTaskbar = $false
-    $topOwner.FormBorderStyle = "None"
-    $topOwner.Size = New-Object System.Drawing.Size(1, 1)
-    $topOwner.StartPosition = "Manual"
-    $topOwner.Location = New-Object System.Drawing.Point(-2000, -2000)
-    $topOwner.Show()
-    $topOwner.Activate()
-    try {
-        [System.Windows.Forms.MessageBox]::Show($topOwner, $Message, $Title, [System.Windows.Forms.MessageBoxButtons]::OK, $Icon) | Out-Null
-    } finally {
-        $topOwner.Close()
-        $topOwner.Dispose()
-    }
-}
-
-function Show-ResultSummaryDialog {
-    param(
-        [System.Collections.Generic.List[string]]$ResultLines
-    )
-    if ($ResultLines.Count -le 15) {
-        Show-TopMessage -Message ($ResultLines -join "`r`n") -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Information)
-        return
-    }
-    $sumForm = New-Object System.Windows.Forms.Form
-    try {
-        $sumForm.Text = $tipTitle
-        $sumForm.Size = New-Object System.Drawing.Size(640, 420)
-        $sumForm.StartPosition = "CenterScreen"
-        $sumForm.TopMost = $true
-        $sumForm.FormBorderStyle = "FixedDialog"
-        $sumForm.MaximizeBox = $false
-        $sumForm.MinimizeBox = $false
-
-        $txtBox = New-Object System.Windows.Forms.TextBox
-        $txtBox.Location = New-Object System.Drawing.Point(14, 14)
-        $txtBox.Size = New-Object System.Drawing.Size(596, 315)
-        $txtBox.Multiline = $true
-        $txtBox.ReadOnly = $true
-        $txtBox.ScrollBars = [System.Windows.Forms.ScrollBars]::Both
-        $txtBox.WordWrap = $false
-        $txtBox.Text = ($ResultLines -join "`r`n")
-        $sumForm.Controls.Add($txtBox)
-
-        $btnClose = New-Object System.Windows.Forms.Button
-        $btnClose.Location = New-Object System.Drawing.Point(520, 340)
-        $btnClose.Size = New-Object System.Drawing.Size(90, 32)
-        $btnClose.Text = $okBtnText
-        $btnClose.DialogResult = [System.Windows.Forms.DialogResult]::OK
-        $sumForm.Controls.Add($btnClose)
-        $sumForm.AcceptButton = $btnClose
-        $sumForm.CancelButton = $btnClose
-
-        $sumForm.Add_Shown({
-            $sumForm.Activate()
-            $btnClose.Focus()
-        })
-        [void]$sumForm.ShowDialog()
-    } finally {
-        $sumForm.Dispose()
-    }
-}
-
-function Find-7zFMPath {
-    if (-not [string]::IsNullOrWhiteSpace($zFMHint) -and
-        (Test-Path -LiteralPath $zFMHint -PathType Leaf) -and
-        [string]::Equals([IO.Path]::GetFileName($zFMHint), "7zFM.exe", [StringComparison]::OrdinalIgnoreCase)) {
-        $hintFMDir = Split-Path -Parent $zFMHint
-        if (Test-Path -LiteralPath (Join-Path $hintFMDir "7z.dll") -PathType Leaf) {
-            return $zFMHint
-        }
     }
 
+    $z7 = Resolve-Complete7zExe -HintPath $rawExeHint
+    $z7Dir = if (-not [string]::IsNullOrWhiteSpace($z7)) { Split-Path -Parent $z7 } else { "" }
+    $zFMHint = $rawZfmHint
+    $sfxModule = $null
     if (-not [string]::IsNullOrWhiteSpace($z7Dir)) {
-        $siblingFM = Join-Path $z7Dir "7zFM.exe"
-        if (Test-Path -LiteralPath $siblingFM -PathType Leaf) {
-            return $siblingFM
+        if (Test-Path -LiteralPath (Join-Path $z7Dir "7z.sfx") -PathType Leaf) {
+            $sfxModule = "7z.sfx"
+        } elseif (Test-Path -LiteralPath (Join-Path $z7Dir "7zCon.sfx") -PathType Leaf) {
+            $sfxModule = "7zCon.sfx"
         }
     }
+    $z7MajorVersion = 0
+    if (-not [string]::IsNullOrWhiteSpace($z7) -and (Test-Path -LiteralPath $z7 -PathType Leaf)) {
+        try {
+            $z7VerInfo = (Get-Item -LiteralPath $z7 -ErrorAction SilentlyContinue).VersionInfo
+            if ($null -ne $z7VerInfo) { $z7MajorVersion = [int]$z7VerInfo.FileMajorPart }
+        } catch {}
+    }
 
-    $regPaths = @(
-        'HKLM:\SOFTWARE\7-Zip',
-        'HKLM:\SOFTWARE\WOW6432Node\7-Zip',
-        'HKCU:\SOFTWARE\7-Zip'
-    )
-    foreach ($rp in $regPaths) {
-        if (Test-Path -LiteralPath $rp) {
-            $p = (Get-ItemProperty -LiteralPath $rp -ErrorAction SilentlyContinue).Path
-            if (-not [string]::IsNullOrWhiteSpace($p)) {
-                $cand = Join-Path ($p.Trim().Trim('"')) '7zFM.exe'
-                if (Test-Path -LiteralPath $cand -PathType Leaf) {
-                    return $cand
-                }
+    $titleText          = "选择操作"
+    $zipText            = "压缩"
+    $unzipText          = "解压"
+    $openMainText       = "打开主程序"
+    $no7zFMMsg          = "无法打开主程序：未找到 7zFM.exe，请确认已安装完整版 7-Zip。"
+    $missing7zExeMsg    = "无法执行操作：未找到核心程序 7z.exe，请重新选择或安装完整版 7-Zip。"
+    $missing7zDllMsg    = "无法执行操作：缺少必需联动文件 7z.dll，将导致无法压缩或解压任何格式。请补全同目录下的 7z.dll 或重新安装完整版 7-Zip。"
+    $missingFMDllMsg    = "无法打开主程序：7zFM.exe 同目录下缺少联动文件 7z.dll，请补全 7z.dll 或重新安装完整版 7-Zip。"
+    $zipModeTitle       = "选择压缩方式"
+    $sepZipText         = "分别压缩"
+    $oneZipText         = "合并压缩"
+    $zipNamePrompt      = "输入合并压缩包名称（不含后缀）"
+    $dupNameMsg         = "已存在同名压缩包，请重新输入或加后缀"
+    $invalidNameMsg     = "文件名包含非法字符或格式无效，请重新输入。"
+    $noSelectionMsg     = "未获取到选中的文件或文件夹，请重新选择后再试。"
+    $okBtnText          = "确定"
+    $cancelBtnText      = "取消"
+    $cancelMsg          = "已取消合并压缩"
+    $noValidMsg         = "没有可压缩的有效文件"
+    $needPwdPrompt      = "该压缩包需要密码，请输入密码（留空或取消则跳过）"
+    $wrongPwdMsg        = "密码错误，请重新输入"
+    $retryPwdPrompt     = "请重新输入密码（留空或取消则跳过）"
+    $applyAllPwdText    = "将此密码应用至后续全部压缩包"
+    $tipTitle           = "提示"
+
+    # 压缩选项窗口文案
+    $addZipTitle        = "添加到压缩包"
+    $fmtLabelText       = "压缩格式(F):"
+    $lvlLabelText       = "压缩等级(L):"
+    $methodLabelText    = "压缩方法(M):"
+    $threadsLabelText   = "CPU 线程数:"
+    $memUseLabelText    = "压缩所需内存:"
+    $volLabelText       = "分卷大小，字节(V):"
+    $optGroupText       = "选项"
+    $sfxOptText         = "创建自解压程序(X)"
+    $shareOptText       = "压缩共享文件"
+    $delSrcOptText      = "操作完成后删除源文件"
+    $encGroupText       = "加密"
+    $pwd1LabelText      = "输入密码:"
+    $pwd2LabelText      = "重新输入:"
+    $showPwdText        = "显示密码(S)"
+    $encAlgLabelText    = "加密算法:"
+    $encHeaderText      = "加密文件名(N)"
+    $pwdMismatchMsg     = "两次输入的密码不一致，请重新输入"
+
+    # 进度框与结果文案
+    $progTitle          = "任务进度"
+    $colIdxText         = "序号"
+    $colNameText        = "文件名"
+    $colStatusText      = "状态"
+    $pauseBtnText       = "暂停"
+    $resumeBtnText      = "恢复"
+    $stopBtnText        = "终止结束"
+
+    $waitStatusText     = "等待中"
+    $pausedStatusText   = "已暂停"
+    $runningUnzipText   = "正在解压..."
+    $waitPwdStatusText  = "等待输入密码..."
+    $runningZipText     = "正在压缩..."
+    $waitNameStatusText = "等待重新命名..."
+
+    $okMark             = "[成功]"
+    $errMark            = "[错误]"
+    $skipMark           = "[跳过]"
+    $cancelMark         = "[取消]"
+    $reasonPwdOrSkip    = "密码错误或留空"
+    $reasonNotArchive   = "非压缩包或不支持的格式"
+    $reasonNonFirstVol  = "非首卷分卷（请从首卷解压）"
+    $reasonFilterSkip   = "过滤项目"
+    $reasonDupSkip      = "已存在同名压缩包"
+    $reasonStopped      = "已终止（用户终止任务）"
+    $reasonZipErr       = "压缩出错（7-Zip返回异常）"
+    $reasonUnzipErr     = "解压出错（7-Zip返回异常）"
+    $reasonMoveErr      = "解压成功但移动文件失败"
+    $reasonDelSrcErr    = "（注意：源文件删除失败）"
+    $defaultArchiveName = "合并压缩"
+
+    function Get-SafeParentDir {
+        param([string]$Path)
+        if ([string]::IsNullOrWhiteSpace($Path)) { return "" }
+        try {
+            $fullPath = [System.IO.Path]::GetFullPath($Path)
+            $rootPath = [System.IO.Path]::GetPathRoot($fullPath)
+            if (-not [string]::IsNullOrWhiteSpace($rootPath) -and [string]::Equals($fullPath.TrimEnd('\'), $rootPath.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
+                return $rootPath
             }
+            $parent = [System.IO.Directory]::GetParent($fullPath)
+            if ($null -ne $parent) { return $parent.FullName }
+            return $rootPath
+        } catch {
+            $trimmed = $Path.TrimEnd('\')
+            if ($trimmed -match '^[A-Za-z]:$') { return ($trimmed + '\') }
+            $parent = Split-Path -Parent $trimmed
+            if ([string]::IsNullOrWhiteSpace($parent)) { return ($trimmed + '\') }
+            return $parent
         }
     }
 
-    $quickerDir = Join-Path $env:LOCALAPPDATA 'Quicker'
-    $knownFM = Join-Path (Join-Path $quickerDir '7-Zip') '7zFM.exe'
-    if (Test-Path -LiteralPath $knownFM -PathType Leaf) {
-        return $knownFM
-    }
-    if (Test-Path -LiteralPath $quickerDir -PathType Container) {
-        $hit = Get-ChildItem -LiteralPath $quickerDir -Filter '7zFM.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($hit) { return $hit.FullName }
-    }
-
-    $dirs = New-Object 'System.Collections.Generic.List[string]'
-    foreach ($candidate in @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:USERPROFILE 'Downloads'))) {
-        if (-not [string]::IsNullOrWhiteSpace($candidate)) { $dirs.Add($candidate) }
-    }
-    foreach ($drive in [IO.DriveInfo]::GetDrives()) {
-        if (-not $drive.IsReady -or $drive.DriveType -in @([IO.DriveType]::CDRom, [IO.DriveType]::Network)) { continue }
-        $root = $drive.RootDirectory.FullName
-        $dirs.Add($root)
-        foreach ($sub in @('Tools','Software','Program','Green','Apps')) {
-            $candidate = Join-Path $root $sub
-            if (Test-Path -LiteralPath $candidate -PathType Container) { $dirs.Add($candidate) }
-        }
-    }
-    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-    foreach ($dir in $dirs) {
-        if (-not $seen.Add($dir) -or -not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
-        $direct = Join-Path $dir '7zFM.exe'
-        if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
-        $hit = Get-ChildItem -LiteralPath $dir -Filter '7zFM.exe' -File -Depth 1 -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($hit) { return $hit.FullName }
-    }
-    return $null
-}
-
-function Open-7zMainProgram {
-    $z7FM = Find-7zFMPath
-    if ([string]::IsNullOrWhiteSpace($z7FM) -or -not (Test-Path -LiteralPath $z7FM -PathType Leaf)) {
-        Show-TopMessage -Message $no7zFMMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
-        return
-    }
-    $z7FMDir = Split-Path -Parent $z7FM
-    $fmDll = Join-Path $z7FMDir "7z.dll"
-    if (-not (Test-Path -LiteralPath $fmDll -PathType Leaf)) {
-        Show-TopMessage -Message ($missingFMDllMsg + "`r`n" + $z7FMDir) -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
-        return
-    }
-    Start-Process -FilePath $z7FM
-}
-
-function Assert-7zReadyBeforeAction {
-    if ([string]::IsNullOrWhiteSpace($z7) -or -not (Test-Path -LiteralPath $z7 -PathType Leaf)) {
-        Show-TopMessage -Message ($missing7zExeMsg + "`r`n" + $z7) -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Error)
-        return $false
-    }
-    $dllPath = Join-Path $z7Dir "7z.dll"
-    if (-not (Test-Path -LiteralPath $dllPath -PathType Leaf)) {
-        Show-TopMessage -Message ($missing7zDllMsg + "`r`n" + $z7Dir) -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Error)
-        return $false
-    }
-    return $true
-}
-
-function Format-7zArgEscaped {
-    param([string]$Arg)
-    if ($null -eq $Arg) { return '""' }
-    if ($Arg.Length -eq 0) { return '""' }
-    if ($Arg -notmatch '[\s"]') { return $Arg }
-    $sb = New-Object System.Text.StringBuilder
-    [void]$sb.Append('"')
-    $bsCount = 0
-    for ($i = 0; $i -lt $Arg.Length; $i++) {
-        $ch = $Arg[$i]
-        if ($ch -eq '\') {
-            $bsCount++
-        } elseif ($ch -eq '"') {
-            if ($bsCount -gt 0) {
-                [void]$sb.Append('\', $bsCount * 2)
-                $bsCount = 0
-            }
-            [void]$sb.Append('\"')
-        } else {
-            if ($bsCount -gt 0) {
-                [void]$sb.Append('\', $bsCount)
-                $bsCount = 0
-            }
-            [void]$sb.Append($ch)
-        }
-    }
-    if ($bsCount -gt 0) {
-        [void]$sb.Append('\', $bsCount * 2)
-    }
-    [void]$sb.Append('"')
-    return $sb.ToString()
-}
-
-function Invoke-7zProcess {
-    param(
-        [string]$ExePath,
-        [string[]]$ArgumentList,
-        [bool]$PumpEvents = $true
-    )
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $ExePath
-    $psi.Arguments = (($ArgumentList | ForEach-Object { Format-7zArgEscaped -Arg $_ }) -join ' ')
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.RedirectStandardInput = $true
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-
-    $proc = New-Object System.Diagnostics.Process
-    $proc.StartInfo = $psi
-
-    $outList = New-Object System.Collections.Generic.List[string]
-    $syncLock = New-Object System.Object
-
-    $outHandler = [System.Diagnostics.DataReceivedEventHandler]{
-        param($sender, $e)
-        if ($null -ne $e.Data) {
-            [System.Threading.Monitor]::Enter($syncLock)
-            try { $outList.Add($e.Data) } finally { [System.Threading.Monitor]::Exit($syncLock) }
-        }
-    }
-    $proc.add_OutputDataReceived($outHandler)
-    $proc.add_ErrorDataReceived($outHandler)
-
-    $exitCode = -1
-    try {
-        [void]$proc.Start()
-        # 立即关闭标准输入，防止 7z.exe 遇到未知加密格式时挂起等待密码输入
-        try { $proc.StandardInput.Close() } catch {}
-        $proc.BeginOutputReadLine()
-        $proc.BeginErrorReadLine()
-
-        while (-not $proc.WaitForExit(50)) {
-            if ($PumpEvents) {
-                [System.Windows.Forms.Application]::DoEvents()
-            }
-            if ($script:isStopped) {
-                try {
-                    if (-not $proc.HasExited) { $proc.Kill() }
-                } catch {}
-                break
-            }
-        }
-        if (-not $script:isStopped) {
-            $proc.WaitForExit()
-            $exitCode = $proc.ExitCode
-        }
-    } finally {
-        try { $proc.CancelOutputRead() } catch {}
-        try { $proc.CancelErrorRead() } catch {}
-        $proc.Dispose()
-    }
-
-    return @{
-        ExitCode = $exitCode
-        Output   = $outList.ToArray()
-        Aborted  = [bool]$script:isStopped
-    }
-}
-
-function Test-7zOutputNeedsPassword {
-    param([string[]]$Lines)
-    $text = (($Lines | Where-Object { $null -ne $_ }) -join "`n")
-    return ($text -match '(?i)wrong password|password is required|enter password|encrypted archive|encrypted|密码|加密|密碼')
-}
-
-function Format-7zFailureReason {
-    param(
-        [string]$BaseReason,
-        [object]$ExitCode,
-        [object[]]$OutputLines
-    )
-    $codeStr = if ($null -eq $ExitCode) { "null" } else { [string]$ExitCode }
-    $text = (($OutputLines | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ }) -join "`n").Trim()
-    $detail = $null
-    if ($text -match '(?i)can not load.*7z\.dll|cannot load.*7z\.dll|7z\.dll') {
-        $detail = [regex]::Unescape("\u7f3a\u5c11\u6216\u65e0\u6cd5\u52a0\u8f7d 7z.dll")
-    } elseif ($text -match '(?i)can not open the file as.*archive|cannot open the file as.*archive|is not archive') {
-        $detail = [regex]::Unescape("\u6587\u4ef6\u635f\u574f\u6216\u975e\u6709\u6548\u538b\u7f29\u5305")
-    } elseif ($text -match '(?i)data error|crc failed') {
-        $detail = [regex]::Unescape("\u6570\u636e\u6821\u9a8c\u9519\u8bef\uff08CRC\u5931\u8d25\u6216\u6587\u4ef6\u635f\u574f\uff09")
-    } elseif ($text -match '(?i)unsupported method') {
-        $detail = [regex]::Unescape("\u4e0d\u652f\u6301\u7684\u538b\u7f29\u7b97\u6cd5")
-    } elseif ($text -match '(?i)access is denied|being used by another process|sharing violation') {
-        $detail = [regex]::Unescape("\u6587\u4ef6\u88ab\u5360\u7528\u6216\u6743\u9650\u4e0d\u8db3")
-    } elseif ($text -match '(?i)there is not enough space|no space left') {
-        $detail = [regex]::Unescape("\u78c1\u76d8\u7a7a\u95f4\u4e0d\u8db3")
-    } elseif (-not [string]::IsNullOrWhiteSpace($text)) {
-        $errLines = @($text -split "[\r\n]+" | Where-Object { $_ -match '(?i)error|fail|cannot|can not|warning' } | Select-Object -Last 1)
-        if ($errLines.Count -gt 0) {
-            $detail = $errLines[0].Trim()
-        } else {
-            $allLines = @($text -split "[\r\n]+" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 1)
-            if ($allLines.Count -gt 0) { $detail = $allLines[0].Trim() }
-        }
-    }
-    if (-not [string]::IsNullOrWhiteSpace($detail)) {
-        if ($detail.Length -gt 80) { $detail = $detail.Substring(0, 80) + "..." }
-        return "$BaseReason [ExitCode=$codeStr]: $detail"
-    }
-    return "$BaseReason [ExitCode=$codeStr]"
-}
-
-$selectedCount = 0
-[void][int]::TryParse($rawSelCount, [ref]$selectedCount)
-if ($selectedCount -le 0) {
-    Open-7zMainProgram
-    exit 0
-}
-
-if (-not (Assert-7zReadyBeforeAction)) {
-    exit 1
-}
-
-$files = Get-Clipboard -Format FileDropList
-if (-not $files -or $files.Count -eq 0) {
-    Show-TopMessage -Message $noClipboardMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
-    exit 1
-}
-
-function Convert-VolumeTo7zArg {
-    param([string]$VolInput)
-    if ([string]::IsNullOrWhiteSpace($VolInput)) {
-        return $null
-    }
-    $s = $VolInput.Trim()
-    # 7-Zip -v 参数仅支持整数大小（如 100M、1024K、2G）
-    if ($s -match '^([0-9]+\s*[KMGkmg]?)\b') {
-        $token = ($matches[1] -replace '\s+', '').ToUpper()
-        if ($token -match '^[0-9]+$') {
-            return ("-v" + $token + "b")
-        }
-        return ("-v" + $token)
-    }
-    return $null
-}
-
-function Show-ArchiveSettingsDialog {
-    param([string]$DefaultPassword = "")
-
-    $cpuCount = [Environment]::ProcessorCount
-    if ($cpuCount -lt 1) { $cpuCount = 1 }
-    $memStats = Get-MemoryStatsMB
-
-    $dlg = New-Object System.Windows.Forms.Form
-    try {
-        $dlg.Text = $addZipTitle
-        $dlg.Size = New-Object System.Drawing.Size(650, 465)
-        $dlg.StartPosition = "CenterScreen"
-        $dlg.TopMost = $true
-        $dlg.FormBorderStyle = "FixedDialog"
-        $dlg.MaximizeBox = $false
-        $dlg.MinimizeBox = $false
-
-        # 左侧参数区
-        $lblFmt = New-Object System.Windows.Forms.Label
-        $lblFmt.Location = New-Object System.Drawing.Point(18, 20)
-        $lblFmt.Size = New-Object System.Drawing.Size(120, 22)
-        $lblFmt.Text = $fmtLabelText
-        $dlg.Controls.Add($lblFmt)
-
-        $cmbFmt = New-Object System.Windows.Forms.ComboBox
-        $cmbFmt.Location = New-Object System.Drawing.Point(145, 17)
-        $cmbFmt.Size = New-Object System.Drawing.Size(175, 24)
-        $cmbFmt.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-        [void]$cmbFmt.Items.AddRange(@("zip", "7z", "tar"))
-        $cmbFmt.SelectedItem = "zip"
-        $dlg.Controls.Add($cmbFmt)
-
-        $lblLvl = New-Object System.Windows.Forms.Label
-        $lblLvl.Location = New-Object System.Drawing.Point(18, 56)
-        $lblLvl.Size = New-Object System.Drawing.Size(120, 22)
-        $lblLvl.Text = $lvlLabelText
-        $dlg.Controls.Add($lblLvl)
-
-        $cmbLvl = New-Object System.Windows.Forms.ComboBox
-        $cmbLvl.Location = New-Object System.Drawing.Point(145, 53)
-        $cmbLvl.Size = New-Object System.Drawing.Size(175, 24)
-        $cmbLvl.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-        $lvlItems = @(
-            [regex]::Unescape("0 - \u4ec5\u5b58\u50a8"),
-            [regex]::Unescape("1 - \u6781\u901f\u538b\u7f29"),
-            "2",
-            [regex]::Unescape("3 - \u5feb\u901f\u538b\u7f29"),
-            "4",
-            [regex]::Unescape("5 - \u6807\u51c6\u538b\u7f29"),
-            "6",
-            [regex]::Unescape("7 - \u6700\u5927\u538b\u7f29"),
-            "8",
-            [regex]::Unescape("9 - \u6781\u9650\u538b\u7f29")
-        )
-        [void]$cmbLvl.Items.AddRange($lvlItems)
-        $cmbLvl.SelectedIndex = 5
-        $dlg.Controls.Add($cmbLvl)
-
-        $lblMethod = New-Object System.Windows.Forms.Label
-        $lblMethod.Location = New-Object System.Drawing.Point(18, 92)
-        $lblMethod.Size = New-Object System.Drawing.Size(120, 22)
-        $lblMethod.Text = $methodLabelText
-        $dlg.Controls.Add($lblMethod)
-
-        $cmbMethod = New-Object System.Windows.Forms.ComboBox
-        $cmbMethod.Location = New-Object System.Drawing.Point(145, 89)
-        $cmbMethod.Size = New-Object System.Drawing.Size(175, 24)
-        $cmbMethod.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-        $dlg.Controls.Add($cmbMethod)
-
-        $lblThreads = New-Object System.Windows.Forms.Label
-        $lblThreads.Location = New-Object System.Drawing.Point(18, 128)
-        $lblThreads.Size = New-Object System.Drawing.Size(120, 22)
-        $lblThreads.Text = $threadsLabelText
-        $dlg.Controls.Add($lblThreads)
-
-        $cmbThreads = New-Object System.Windows.Forms.ComboBox
-        $cmbThreads.Location = New-Object System.Drawing.Point(145, 125)
-        $cmbThreads.Size = New-Object System.Drawing.Size(175, 24)
-        $cmbThreads.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-        [void]$cmbThreads.Items.Add("* $cpuCount")
-        $maxThreadList = [math]::Max($cpuCount, 16)
-        for ($t = 1; $t -le $maxThreadList; $t++) {
-            [void]$cmbThreads.Items.Add("$t")
-        }
-        $cmbThreads.SelectedIndex = 0
-        $dlg.Controls.Add($cmbThreads)
-
-        $lblMemUse = New-Object System.Windows.Forms.Label
-        $lblMemUse.Location = New-Object System.Drawing.Point(18, 164)
-        $lblMemUse.Size = New-Object System.Drawing.Size(120, 22)
-        $lblMemUse.Text = $memUseLabelText
-        $dlg.Controls.Add($lblMemUse)
-
-        $cmbMemUse = New-Object System.Windows.Forms.ComboBox
-        $cmbMemUse.Location = New-Object System.Drawing.Point(145, 161)
-        $cmbMemUse.Size = New-Object System.Drawing.Size(175, 24)
-        $cmbMemUse.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-        [void]$cmbMemUse.Items.AddRange(@("* 80%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"))
-        $cmbMemUse.SelectedIndex = 0
-        $dlg.Controls.Add($cmbMemUse)
-
-        $lblMemInfo = New-Object System.Windows.Forms.Label
-        $lblMemInfo.Location = New-Object System.Drawing.Point(18, 190)
-        $lblMemInfo.Size = New-Object System.Drawing.Size(305, 20)
-        $dlg.Controls.Add($lblMemInfo)
-
-        $lblVol = New-Object System.Windows.Forms.Label
-        $lblVol.Location = New-Object System.Drawing.Point(18, 222)
-        $lblVol.Size = New-Object System.Drawing.Size(125, 22)
-        $lblVol.Text = $volLabelText
-        $dlg.Controls.Add($lblVol)
-
-        $cmbVol = New-Object System.Windows.Forms.ComboBox
-        $cmbVol.Location = New-Object System.Drawing.Point(145, 219)
-        $cmbVol.Size = New-Object System.Drawing.Size(175, 24)
-        $cmbVol.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-        [void]$cmbVol.Items.AddRange(@(
-            "",
-            "10M",
-            "100M",
-            "1000M",
-            "650M - CD",
-            "700M - CD",
-            "4092M - FAT",
-            "4480M - DVD",
-            "8128M - DVD DL",
-            "23040M - BD"
-        ))
-        $cmbVol.SelectedIndex = 0
-        $dlg.Controls.Add($cmbVol)
-
-        # 右侧上部：选项分组框
-        $grpOpt = New-Object System.Windows.Forms.GroupBox
-        $grpOpt.Location = New-Object System.Drawing.Point(340, 14)
-        $grpOpt.Size = New-Object System.Drawing.Size(278, 118)
-        $grpOpt.Text = $optGroupText
-        $dlg.Controls.Add($grpOpt)
-
-        $chkSfx = New-Object System.Windows.Forms.CheckBox
-        $chkSfx.Location = New-Object System.Drawing.Point(14, 24)
-        $chkSfx.Size = New-Object System.Drawing.Size(240, 22)
-        $chkSfx.Text = $sfxOptText
-        $chkSfx.Checked = $false
-        $grpOpt.Controls.Add($chkSfx)
-
-        $chkShare = New-Object System.Windows.Forms.CheckBox
-        $chkShare.Location = New-Object System.Drawing.Point(14, 52)
-        $chkShare.Size = New-Object System.Drawing.Size(240, 22)
-        $chkShare.Text = $shareOptText
-        $chkShare.Checked = $false
-        $grpOpt.Controls.Add($chkShare)
-
-        $chkDelSrc = New-Object System.Windows.Forms.CheckBox
-        $chkDelSrc.Location = New-Object System.Drawing.Point(14, 80)
-        $chkDelSrc.Size = New-Object System.Drawing.Size(240, 22)
-        $chkDelSrc.Text = $delSrcOptText
-        $chkDelSrc.Checked = $false
-        $grpOpt.Controls.Add($chkDelSrc)
-
-        # 右侧下部：加密分组框
-        $grpEnc = New-Object System.Windows.Forms.GroupBox
-        $grpEnc.Location = New-Object System.Drawing.Point(340, 140)
-        $grpEnc.Size = New-Object System.Drawing.Size(278, 228)
-        $grpEnc.Text = $encGroupText
-        $dlg.Controls.Add($grpEnc)
-
-        $lblP1 = New-Object System.Windows.Forms.Label
-        $lblP1.Location = New-Object System.Drawing.Point(14, 20)
-        $lblP1.Size = New-Object System.Drawing.Size(120, 18)
-        $lblP1.Text = $pwd1LabelText
-        $grpEnc.Controls.Add($lblP1)
-
-        $txtP1 = New-Object System.Windows.Forms.TextBox
-        $txtP1.Location = New-Object System.Drawing.Point(14, 40)
-        $txtP1.Size = New-Object System.Drawing.Size(246, 23)
-        $txtP1.Text = $DefaultPassword
-        $txtP1.UseSystemPasswordChar = $true
-        $grpEnc.Controls.Add($txtP1)
-
-        $lblP2 = New-Object System.Windows.Forms.Label
-        $lblP2.Location = New-Object System.Drawing.Point(14, 68)
-        $lblP2.Size = New-Object System.Drawing.Size(120, 18)
-        $lblP2.Text = $pwd2LabelText
-        $grpEnc.Controls.Add($lblP2)
-
-        $txtP2 = New-Object System.Windows.Forms.TextBox
-        $txtP2.Location = New-Object System.Drawing.Point(14, 88)
-        $txtP2.Size = New-Object System.Drawing.Size(246, 23)
-        $txtP2.Text = $DefaultPassword
-        $txtP2.UseSystemPasswordChar = $true
-        $grpEnc.Controls.Add($txtP2)
-
-        $chkShowPwd = New-Object System.Windows.Forms.CheckBox
-        $chkShowPwd.Location = New-Object System.Drawing.Point(14, 118)
-        $chkShowPwd.Size = New-Object System.Drawing.Size(150, 20)
-        $chkShowPwd.Text = $showPwdText
-        $chkShowPwd.Add_CheckedChanged({
-            $hide = (-not $chkShowPwd.Checked)
-            $txtP1.UseSystemPasswordChar = $hide
-            $txtP2.UseSystemPasswordChar = $hide
-        })
-        $grpEnc.Controls.Add($chkShowPwd)
-
-        $lblAlg = New-Object System.Windows.Forms.Label
-        $lblAlg.Location = New-Object System.Drawing.Point(14, 146)
-        $lblAlg.Size = New-Object System.Drawing.Size(95, 22)
-        $lblAlg.Text = $encAlgLabelText
-        $grpEnc.Controls.Add($lblAlg)
-
-        $cmbAlg = New-Object System.Windows.Forms.ComboBox
-        $cmbAlg.Location = New-Object System.Drawing.Point(114, 143)
-        $cmbAlg.Size = New-Object System.Drawing.Size(146, 24)
-        $cmbAlg.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-        [void]$cmbAlg.Items.AddRange(@("AES-256", "ZipCrypto"))
-        $cmbAlg.SelectedItem = "AES-256"
-        $grpEnc.Controls.Add($cmbAlg)
-
-        $chkEncHeader = New-Object System.Windows.Forms.CheckBox
-        $chkEncHeader.Location = New-Object System.Drawing.Point(14, 182)
-        $chkEncHeader.Size = New-Object System.Drawing.Size(180, 22)
-        $chkEncHeader.Text = $encHeaderText
-        $chkEncHeader.Checked = $false
-        $grpEnc.Controls.Add($chkEncHeader)
-
-        $updateMethodAndMem = {
-            $curFmt = [string]$cmbFmt.SelectedItem
-            $prevMethod = [string]$cmbMethod.SelectedItem
-            $cmbMethod.Items.Clear()
-            if ($curFmt -eq "7z") {
-                [void]$cmbMethod.Items.AddRange(@("* LZMA2", "LZMA", "PPMd", "BZip2"))
-            } elseif ($curFmt -eq "zip") {
-                [void]$cmbMethod.Items.AddRange(@("* Deflate", "LZMA", "PPMd", "BZip2"))
-            } else {
-                [void]$cmbMethod.Items.Add("*")
-            }
-            if ($cmbMethod.Items.Contains($prevMethod)) {
-                $cmbMethod.SelectedItem = $prevMethod
-            } else {
-                $cmbMethod.SelectedIndex = 0
-            }
-
-            $is7z = ($curFmt -eq "7z")
-            $isZip = ($curFmt -eq "zip")
-            $canEncrypt = ($is7z -or $isZip)
-            $chkSfx.Enabled = ($is7z -and -not [string]::IsNullOrEmpty($sfxModule))
-            if (-not $chkSfx.Enabled) { $chkSfx.Checked = $false }
-            $grpEnc.Enabled = $canEncrypt
-            if (-not $canEncrypt) {
-                $txtP1.Text = ""
-                $txtP2.Text = ""
-                $chkEncHeader.Checked = $false
-            }
-            $cmbAlg.Enabled = $isZip
-            $chkEncHeader.Enabled = $is7z
-            $lblLvl.Enabled = -not ($curFmt -eq "tar")
-            $cmbLvl.Enabled = -not ($curFmt -eq "tar")
-            $lblMethod.Enabled = -not ($curFmt -eq "tar")
-            $cmbMethod.Enabled = -not ($curFmt -eq "tar")
-            $lblThreads.Enabled = -not ($curFmt -eq "tar")
-            $cmbThreads.Enabled = -not ($curFmt -eq "tar")
-            $lblMemUse.Enabled = $is7z
-            $cmbMemUse.Enabled = $is7z
-            $lblMemInfo.Enabled = $is7z
-
-            $pct = 80
-            if ([string]$cmbMemUse.SelectedItem -match '([0-9]+)%') {
-                $pct = [int]$matches[1]
-            }
-            $estMB = [math]::Round(($memStats.TotalMB * $pct) / 100, 0)
-            $lblMemInfo.Text = "$estMB MB / $($memStats.FreeMB) MB / $($memStats.TotalMB) MB"
-        }
-
-        $cmbFmt.Add_SelectedIndexChanged($updateMethodAndMem)
-        $cmbMemUse.Add_SelectedIndexChanged($updateMethodAndMem)
-        & $updateMethodAndMem
-
-        $btnOk = New-Object System.Windows.Forms.Button
-        $btnOk.Location = New-Object System.Drawing.Point(432, 382)
-        $btnOk.Size = New-Object System.Drawing.Size(88, 32)
-        $btnOk.Text = $okBtnText
-        $btnOk.Add_Click({
-            if ($txtP1.Text -ne $txtP2.Text) {
-                Show-TopMessage -Message $pwdMismatchMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
-                $txtP2.Focus()
-                $txtP2.SelectAll()
-                return
-            }
-            $dlg.DialogResult = [System.Windows.Forms.DialogResult]::OK
-            $dlg.Close()
-        })
-        $dlg.Controls.Add($btnOk)
-
-        $btnCancel = New-Object System.Windows.Forms.Button
-        $btnCancel.Location = New-Object System.Drawing.Point(530, 382)
-        $btnCancel.Size = New-Object System.Drawing.Size(88, 32)
-        $btnCancel.Text = $cancelBtnText
-        $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
-        $dlg.Controls.Add($btnCancel)
-
-        $dlg.AcceptButton = $btnOk
-        $dlg.CancelButton = $btnCancel
-
-        $dlg.Add_Shown({
-            $dlg.Activate()
-            $cmbFmt.Focus()
-        })
-
-        $dr = $dlg.ShowDialog()
-        if ($dr -ne [System.Windows.Forms.DialogResult]::OK) {
-            return $null
-        }
-
-        $p1 = $txtP1.Text
-        $fmtVal = [string]$cmbFmt.SelectedItem
-        $lvlVal = [string]$cmbLvl.SelectedItem
-        $methodRaw = ([string]$cmbMethod.SelectedItem).TrimStart('*').Trim()
-        $threadsRaw = ([string]$cmbThreads.SelectedItem).TrimStart('*').Trim()
-        $memPct = 80
-        if ([string]$cmbMemUse.SelectedItem -match '([0-9]+)%') {
-            $memPct = [int]$matches[1]
-        }
-        $volVal = [string]$cmbVol.Text
-        $algVal = [string]$cmbAlg.SelectedItem
-        $encHdr = [bool]$chkEncHeader.Checked
-        $createSfx = [bool]$chkSfx.Checked
-        $shareFiles = [bool]$chkShare.Checked
-        $deleteSource = [bool]$chkDelSrc.Checked
-
-        $mxLevel = 5
-        if ($lvlVal -match '^([0-9])') {
-            $mxLevel = [int]$matches[1]
-        }
-        $memLimitMB = [math]::Max(64, [int][math]::Floor(($memStats.TotalMB * $memPct) / 100))
-
-        return @{
-            Format        = $fmtVal
-            Level         = $mxLevel
-            Method        = $methodRaw
-            Threads       = $threadsRaw
-            MemLimitMB    = $memLimitMB
-            VolumeArg     = (Convert-VolumeTo7zArg -VolInput $volVal)
-            CreateSfx     = ($createSfx -and ($fmtVal -eq "7z") -and (-not [string]::IsNullOrEmpty($sfxModule)))
-            SfxModule     = $sfxModule
-            ShareFiles    = $shareFiles
-            DeleteSource  = $deleteSource
-            Password      = $p1
-            UsePassword   = (-not [string]::IsNullOrEmpty($p1))
-            Algorithm     = $algVal
-            EncryptHeader = $encHdr
-        }
-    } finally {
-        $dlg.Dispose()
-    }
-}
-
-function Remove-PermanentDir {
-    param([string]$TargetPath)
-    if (-not [string]::IsNullOrEmpty($TargetPath) -and (Test-Path -LiteralPath $TargetPath)) {
-        Get-ChildItem -LiteralPath $TargetPath -Force -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
-            try { $_.Attributes = 'Normal' } catch {}
-        }
-        try { (Get-Item -LiteralPath $TargetPath -Force).Attributes = 'Normal' } catch {}
-        Remove-Item -LiteralPath $TargetPath -Recurse -Force -ErrorAction SilentlyContinue
-    }
-}
-
-function Remove-PermanentTarget {
-    param([string]$TargetPath)
-    if (-not [string]::IsNullOrEmpty($TargetPath) -and (Test-Path -LiteralPath $TargetPath)) {
-        if (Test-Path -LiteralPath $TargetPath -PathType Container) {
-            Remove-PermanentDir -TargetPath $TargetPath
-        } else {
-            try { (Get-Item -LiteralPath $TargetPath -Force).Attributes = 'Normal' } catch {}
-            Remove-Item -LiteralPath $TargetPath -Force -ErrorAction SilentlyContinue
-        }
-    }
-    return (-not (Test-Path -LiteralPath $TargetPath))
-}
-
-function Get-OutputExtension {
-    param([hashtable]$Opts)
-    if ($Opts.CreateSfx -and ($Opts.Format -eq "7z")) {
-        return "exe"
-    }
-    return $Opts.Format
-}
-
-function Remove-ArchiveAndVolumes {
-    param(
-        [string]$OutDir,
-        [string]$BaseName,
-        [string]$ExtName
-    )
-    $singlePath = Join-Path $OutDir "$BaseName.$ExtName"
-    if (Test-Path -LiteralPath $singlePath) {
-        Remove-Item -LiteralPath $singlePath -Force -ErrorAction SilentlyContinue
-    }
-    $prefix = "$BaseName.$ExtName."
-    try {
-        foreach ($fp in [System.IO.Directory]::EnumerateFiles($OutDir)) {
-            if ([System.IO.Path]::GetFileName($fp).StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-                Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue
-            }
-        }
-    } catch {}
-}
-
-function Test-ArchiveOrVolumesExist {
-    param(
-        [string]$OutDir,
-        [string]$BaseName,
-        [string]$ExtName
-    )
-    $singlePath = Join-Path $OutDir "$BaseName.$ExtName"
-    if (Test-Path -LiteralPath $singlePath) {
+    function Test-ValidFileName {
+        param([string]$Name)
+        if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+        if ($Name.EndsWith('.') -or $Name.EndsWith(' ')) { return $false }
+        $n = $Name.Trim()
+        if ($n -eq '.' -or $n -eq '..') { return $false }
+        $deviceBase = ($n -split '\.', 2)[0].TrimEnd([char[]]@(' ', '.'))
+        if ($deviceBase -match '^(?i:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])$') { return $false }
+        $invalidChars = [System.IO.Path]::GetInvalidFileNameChars()
+        if ($n.IndexOfAny($invalidChars) -ge 0) { return $false }
         return $true
     }
-    $prefix = "$BaseName.$ExtName."
-    try {
-        foreach ($fp in [System.IO.Directory]::EnumerateFiles($OutDir)) {
-            if ([System.IO.Path]::GetFileName($fp).StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-                return $true
+
+    function Get-MemoryStatsMB {
+        $totalMB = 0
+        $freeMB = 0
+        try {
+            $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+            $totalMB = [math]::Round(($os.TotalVisibleMemorySize * 1KB) / 1MB, 0)
+            $freeMB  = [math]::Round(($os.FreePhysicalMemory * 1KB) / 1MB, 0)
+        } catch {
+            try {
+                $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
+                $totalMB = [math]::Round($cs.TotalPhysicalMemory / 1MB, 0)
+                $freeMB  = [math]::Round($totalMB * 0.5, 0)
+            } catch {
+                $totalMB = 8192
+                $freeMB  = 4096
             }
         }
-    } catch {}
-    return $false
-}
-
-function Build-7zCompressArgs {
-    param(
-        [hashtable]$Opts,
-        [string]$OutArchivePath,
-        [string[]]$InputPaths,
-        [bool]$ExcludeSysFiles = $false
-    )
-    $argsList = New-Object System.Collections.Generic.List[string]
-    $argsList.Add("a")
-    $argsList.Add("-t" + $Opts.Format)
-    if ($Opts.Format -ne "tar") {
-        $argsList.Add("-mx=" + $Opts.Level)
+        return @{
+            TotalMB = [int]$totalMB
+            FreeMB  = [int]$freeMB
+        }
     }
 
-    if (-not [string]::IsNullOrEmpty($Opts.Method) -and ($Opts.Format -in @("7z", "zip"))) {
-        $mVal = $Opts.Method.ToUpperInvariant()
-        if ($mVal -eq "LZMA2") { $argsList.Add("-m0=LZMA2") }
-        elseif ($mVal -eq "LZMA") { $argsList.Add("-m0=LZMA") }
-        elseif ($mVal -eq "PPMD") { $argsList.Add("-m0=PPMd") }
-        elseif ($mVal -eq "BZIP2") { $argsList.Add("-m0=BZip2") }
-        elseif ($mVal -eq "DEFLATE") { $argsList.Add("-m0=Deflate") }
+    function Get-7zMemoryLimitMB {
+        param(
+            [hashtable]$MemoryStats,
+            [int]$Percent = 80
+        )
+        $total = [math]::Max(64, [int]$MemoryStats.TotalMB)
+        $free = [math]::Max(64, [int]$MemoryStats.FreeMB)
+        $reserve = [math]::Max(512, [int][math]::Floor($total * 0.10))
+        $usable = [math]::Max(64, ($free - $reserve))
+        $pct = [math]::Max(10, [math]::Min(100, $Percent))
+        return [int][math]::Max(64, [math]::Floor(($usable * $pct) / 100))
     }
 
-    if (-not [string]::IsNullOrEmpty($Opts.Threads) -and ($Opts.Format -in @("7z", "zip"))) {
-        $argsList.Add("-mmt=" + $Opts.Threads)
+    function Get-ArchiveSupportStatus {
+        param(
+            [string]$FullPath,
+            [bool]$IsDirectory
+        )
+        if ($IsDirectory) { return 'NotArchive' }
+        $name = (Split-Path -Leaf $FullPath).ToLowerInvariant()
+        if ([string]::IsNullOrEmpty($name) -or (-not $name.Contains("."))) { return 'NotArchive' }
+
+        if ($name -match '\.7z\.[0-9]{3,}$') {
+            if ($name -match '\.7z\.0+1$') { return 'Supported' } else { return 'NonFirstVolume' }
+        }
+        if ($name -match '\.part[0-9]+\.rar$') {
+            if ($name -match '\.part0*1\.rar$') { return 'Supported' } else { return 'NonFirstVolume' }
+        }
+        if ($name -match '\.r[0-9]{2}$') {
+            $rarMain = [System.Text.RegularExpressions.Regex]::Replace($FullPath, '\.r[0-9]{2}$', '.rar', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            if (Test-Path -LiteralPath $rarMain -PathType Leaf) { return 'NonFirstVolume' }
+            if ($name -match '\.r00$') { return 'Supported' } else { return 'NonFirstVolume' }
+        }
+        if ($name -match '\.[0-9]{3,}$') {
+            if ($name -match '\.0+1$') { return 'Supported' } else { return 'NonFirstVolume' }
+        }
+
+        $supportedExts = @(
+            ".7z", ".zip", ".zipx", ".rar", ".arj", ".cab", ".chm", ".chw", ".chi", ".chq",
+            ".cpio", ".cramfs", ".dmg", ".ext", ".ext2", ".ext3", ".ext4", ".fat", ".gpt",
+            ".hfs", ".hfsx", ".hxs", ".hxi", ".hxr", ".hxq", ".hxw", ".lit", ".ihex",
+            ".iso", ".lzh", ".lha", ".lzma", ".mbr", ".mslz", ".mub", ".msi", ".msp",
+            ".doc", ".xls", ".ppt", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".epub", ".jar", ".xpi",
+            ".nsis", ".exe", ".ntfs", ".rpm", ".ppmd", ".qcow",
+            ".qcow2", ".qcow2c", ".squashfs", ".udf", ".scap", ".uefif", ".vdi", ".vhd",
+            ".vhdx", ".vmdk", ".xar", ".pkg", ".z", ".taz", ".zst", ".tzst", ".b64", ".img",
+            ".ar", ".a", ".deb", ".lib", ".tar", ".gz", ".gzip", ".tgz", ".bz2", ".bzip2",
+            ".tbz", ".tbz2", ".xz", ".txz", ".wim", ".swm", ".esd", ".apfs", ".apm"
+        )
+        foreach ($ext in $supportedExts) {
+            if ($name.EndsWith($ext)) { return 'Supported' }
+        }
+        return 'NotArchive'
     }
 
-    if ($Opts.MemLimitMB -gt 0 -and ($Opts.Format -eq "7z")) {
-        $argsList.Add("-mmemuse=" + $Opts.MemLimitMB + "m")
+    function Show-TopInputBox {
+        param(
+            [string]$Prompt,
+            [string]$Title,
+            [string]$DefaultValue = ""
+        )
+        $inForm = New-Object System.Windows.Forms.Form
+        try {
+            $inForm.Text = $Title
+            $inForm.Size = New-Object System.Drawing.Size(480, 215)
+            $inForm.StartPosition = "CenterScreen"
+            $inForm.TopMost = $true
+            $inForm.FormBorderStyle = "FixedDialog"
+            $inForm.MaximizeBox = $false
+            $inForm.MinimizeBox = $false
+            $inForm.Font = $script:uiFont
+
+            $lbl = New-Object System.Windows.Forms.Label
+            $lbl.Location = New-Object System.Drawing.Point(18, 16)
+            $lbl.Size = New-Object System.Drawing.Size(428, 60)
+            $lbl.AutoEllipsis = $true
+            $lbl.Text = $Prompt
+            $inForm.Controls.Add($lbl)
+
+            $txt = New-Object System.Windows.Forms.TextBox
+            $txt.Location = New-Object System.Drawing.Point(18, 84)
+            $txt.Size = New-Object System.Drawing.Size(428, 26)
+            $txt.Text = $DefaultValue
+            $inForm.Controls.Add($txt)
+
+            $btnOk = New-Object System.Windows.Forms.Button
+            $btnOk.Location = New-Object System.Drawing.Point(254, 126)
+            $btnOk.Size = New-Object System.Drawing.Size(90, 34)
+            $btnOk.Text = $okBtnText
+            $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::OK
+            $inForm.Controls.Add($btnOk)
+
+            $btnCancel = New-Object System.Windows.Forms.Button
+            $btnCancel.Location = New-Object System.Drawing.Point(356, 126)
+            $btnCancel.Size = New-Object System.Drawing.Size(90, 34)
+            $btnCancel.Text = $cancelBtnText
+            $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+            $inForm.Controls.Add($btnCancel)
+
+            $inForm.AcceptButton = $btnOk
+            $inForm.CancelButton = $btnCancel
+
+            $inForm.Add_Shown({
+                $inForm.Activate()
+                $txt.Focus()
+                $txt.SelectAll()
+            })
+
+            $dr = $inForm.ShowDialog()
+            if ($dr -eq [System.Windows.Forms.DialogResult]::OK) {
+                return $txt.Text
+            }
+            return $null
+        } finally {
+            $inForm.Dispose()
+        }
     }
 
-    if (-not [string]::IsNullOrEmpty($Opts.VolumeArg)) {
-        $argsList.Add($Opts.VolumeArg)
+    function Show-ZipDuplicateDialog {
+        param(
+            [string]$Prompt,
+            [string]$Title = "压缩文件同名保护",
+            [string]$DefaultValue = "",
+            [bool]$DefaultApplyAll = $false
+        )
+        $dupForm = New-Object System.Windows.Forms.Form
+        try {
+            $dupForm.Text = $Title
+            $dupForm.Size = New-Object System.Drawing.Size(520, 265)
+            $dupForm.StartPosition = "CenterScreen"
+            $dupForm.TopMost = $true
+            $dupForm.FormBorderStyle = "FixedDialog"
+            $dupForm.MaximizeBox = $false
+            $dupForm.MinimizeBox = $false
+            $dupForm.Font = $script:uiFont
+
+            $lbl = New-Object System.Windows.Forms.Label
+            $lbl.Location = New-Object System.Drawing.Point(18, 16)
+            $lbl.Size = New-Object System.Drawing.Size(468, 72)
+            $lbl.AutoEllipsis = $true
+            $lbl.Text = $Prompt
+            $dupForm.Controls.Add($lbl)
+
+            $txt = New-Object System.Windows.Forms.TextBox
+            $txt.Location = New-Object System.Drawing.Point(18, 96)
+            $txt.Size = New-Object System.Drawing.Size(468, 26)
+            $txt.Text = $DefaultValue
+            $dupForm.Controls.Add($txt)
+
+            $chkAll = New-Object System.Windows.Forms.CheckBox
+            $chkAll.Location = New-Object System.Drawing.Point(18, 132)
+            $chkAll.Size = New-Object System.Drawing.Size(468, 24)
+            $chkAll.Text = "应用至后续全部自动追加后缀"
+            $chkAll.Checked = $DefaultApplyAll
+            $dupForm.Controls.Add($chkAll)
+
+            $btnOk = New-Object System.Windows.Forms.Button
+            $btnOk.Location = New-Object System.Drawing.Point(292, 172)
+            $btnOk.Size = New-Object System.Drawing.Size(92, 34)
+            $btnOk.Text = $okBtnText
+            $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::OK
+            $dupForm.Controls.Add($btnOk)
+
+            $btnCancel = New-Object System.Windows.Forms.Button
+            $btnCancel.Location = New-Object System.Drawing.Point(394, 172)
+            $btnCancel.Size = New-Object System.Drawing.Size(92, 34)
+            $btnCancel.Text = $cancelBtnText
+            $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+            $dupForm.Controls.Add($btnCancel)
+
+            $dupForm.AcceptButton = $btnOk
+            $dupForm.CancelButton = $btnCancel
+
+            $dupForm.Add_Shown({
+                $dupForm.Activate()
+                $txt.Focus()
+                $txt.SelectAll()
+            })
+
+            $dr = $dupForm.ShowDialog()
+            return @{
+                Cancelled = ($dr -ne [System.Windows.Forms.DialogResult]::OK)
+                Value     = $txt.Text
+                ApplyAll  = [bool]$chkAll.Checked
+            }
+        } finally {
+            $dupForm.Dispose()
+        }
     }
 
-    if ($Opts.CreateSfx -and ($Opts.Format -eq "7z") -and -not [string]::IsNullOrEmpty($Opts.SfxModule)) {
-        $argsList.Add("-sfx" + $Opts.SfxModule)
+    function Show-UnzipPasswordDialog {
+        param(
+            [string]$Prompt,
+            [string]$Title,
+            [bool]$DefaultApplyAll = $false
+        )
+        $pwdForm = New-Object System.Windows.Forms.Form
+        try {
+            $pwdForm.Text = $Title
+            $pwdForm.Size = New-Object System.Drawing.Size(500, 245)
+            $pwdForm.StartPosition = "CenterScreen"
+            $pwdForm.TopMost = $true
+            $pwdForm.FormBorderStyle = "FixedDialog"
+            $pwdForm.MaximizeBox = $false
+            $pwdForm.MinimizeBox = $false
+            $pwdForm.Font = $script:uiFont
+
+            $lbl = New-Object System.Windows.Forms.Label
+            $lbl.Location = New-Object System.Drawing.Point(18, 16)
+            $lbl.Size = New-Object System.Drawing.Size(448, 62)
+            $lbl.AutoEllipsis = $true
+            $lbl.Text = $Prompt
+            $pwdForm.Controls.Add($lbl)
+
+            $txt = New-Object System.Windows.Forms.TextBox
+            $txt.Location = New-Object System.Drawing.Point(18, 86)
+            $txt.Size = New-Object System.Drawing.Size(448, 26)
+            $txt.Text = ""
+            $pwdForm.Controls.Add($txt)
+
+            $chkAll = New-Object System.Windows.Forms.CheckBox
+            $chkAll.Location = New-Object System.Drawing.Point(18, 120)
+            $chkAll.Size = New-Object System.Drawing.Size(448, 24)
+            $chkAll.Text = $applyAllPwdText
+            $chkAll.Checked = $DefaultApplyAll
+            $pwdForm.Controls.Add($chkAll)
+
+            $btnOk = New-Object System.Windows.Forms.Button
+            $btnOk.Location = New-Object System.Drawing.Point(272, 158)
+            $btnOk.Size = New-Object System.Drawing.Size(92, 34)
+            $btnOk.Text = $okBtnText
+            $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::OK
+            $pwdForm.Controls.Add($btnOk)
+
+            $btnCancel = New-Object System.Windows.Forms.Button
+            $btnCancel.Location = New-Object System.Drawing.Point(374, 158)
+            $btnCancel.Size = New-Object System.Drawing.Size(92, 34)
+            $btnCancel.Text = $cancelBtnText
+            $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+            $pwdForm.Controls.Add($btnCancel)
+
+            $pwdForm.AcceptButton = $btnOk
+            $pwdForm.CancelButton = $btnCancel
+
+            $pwdForm.Add_Shown({
+                $pwdForm.Activate()
+                $txt.Focus()
+            })
+
+            $dr = $pwdForm.ShowDialog()
+            return @{
+                Cancelled = ($dr -ne [System.Windows.Forms.DialogResult]::OK)
+                Password  = $txt.Text
+                ApplyAll  = [bool]$chkAll.Checked
+            }
+        } finally {
+            $pwdForm.Dispose()
+        }
     }
 
-    if ($Opts.ShareFiles) {
-        $argsList.Add("-ssw")
+    function Show-TopMessage {
+        param(
+            [string]$Message,
+            [string]$Title = $tipTitle,
+            [System.Windows.Forms.MessageBoxIcon]$Icon = [System.Windows.Forms.MessageBoxIcon]::Information
+        )
+        $topOwner = New-Object System.Windows.Forms.Form
+        $topOwner.TopMost = $true
+        $topOwner.ShowInTaskbar = $false
+        $topOwner.FormBorderStyle = "None"
+        $topOwner.Size = New-Object System.Drawing.Size(1, 1)
+        $topOwner.StartPosition = "Manual"
+        $topOwner.Location = New-Object System.Drawing.Point(-2000, -2000)
+        $topOwner.Show()
+        $topOwner.Activate()
+        try {
+            [System.Windows.Forms.MessageBox]::Show($topOwner, $Message, $Title, [System.Windows.Forms.MessageBoxButtons]::OK, $Icon) | Out-Null
+        } finally {
+            $topOwner.Close()
+            $topOwner.Dispose()
+        }
     }
 
-    if ($Opts.UsePassword -and ($Opts.Format -in @("zip", "7z"))) {
-        $argsList.Add("-p" + $Opts.Password)
-        if ($Opts.Format -eq "zip") {
-            if ($Opts.Algorithm -eq "AES-256") {
-                $argsList.Add("-mem=AES256")
+    function Show-ResultSummaryDialog {
+        param(
+            [System.Collections.Generic.List[string]]$ResultLines,
+            [string]$ElapsedText = "00:00:00"
+        )
+
+        $successCount = 0
+        $errorCount = 0
+        $skippedCount = 0
+        $cancelledCount = 0
+        $parsedRows = New-Object 'System.Collections.Generic.List[object]'
+        $copyLines = New-Object 'System.Collections.Generic.List[string]'
+
+        foreach ($line in $ResultLines) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            $parts = $line -split [regex]::Escape($script:resultSep), 3
+            if ($parts.Count -eq 3) {
+                $colNo = $parts[0].Trim()
+                $colName = $parts[1]
+                $colRes = $parts[2]
+                $isItemRow = ($colNo -match '^\d+$')
             } else {
-                $argsList.Add("-mem=ZipCrypto")
+                $colNo = "-"
+                $colName = "系统提示"
+                $colRes = $line
+                $isItemRow = $false
             }
-        } elseif ($Opts.Format -eq "7z" -and $Opts.EncryptHeader) {
-            $argsList.Add("-mhe=on")
+
+            if ($isItemRow) {
+                if ($colRes.Contains($okMark)) {
+                    $successCount++
+                } elseif ($colRes.Contains($cancelMark) -or $colRes -match '已取消解压|已终止|取消当前压缩包') {
+                    $cancelledCount++
+                } elseif ($colRes.Contains($skipMark) -or $colRes -match '跳过') {
+                    $skippedCount++
+                } elseif ($colRes.Contains($errMark)) {
+                    $errorCount++
+                }
+            }
+
+            $parsedRows.Add(@{
+                No     = $colNo
+                Name   = $colName
+                Result = $colRes
+            })
+            $copyLines.Add("$colNo`t$colName`t$colRes")
+        }
+
+        $displayElapsed = if ([string]::IsNullOrWhiteSpace($ElapsedText)) { "00:00:00" } else { $ElapsedText }
+
+        $sumForm = New-Object System.Windows.Forms.Form
+        $rowSpacer = New-Object System.Windows.Forms.ImageList
+        try {
+            $rowSpacer.ImageSize = New-Object System.Drawing.Size(1, 26)
+
+            $sumForm.Text = $tipTitle
+            $sumForm.Size = New-Object System.Drawing.Size(840, 500)
+            $sumForm.MinimumSize = New-Object System.Drawing.Size(700, 400)
+            $sumForm.StartPosition = "CenterScreen"
+            $sumForm.TopMost = $true
+            $sumForm.FormBorderStyle = "Sizable"
+            $sumForm.MaximizeBox = $true
+            $sumForm.MinimizeBox = $false
+
+            $lvResults = New-Object System.Windows.Forms.ListView
+            $lvResults.Location = New-Object System.Drawing.Point(14, 14)
+            $lvResults.Size = New-Object System.Drawing.Size(796, 386)
+            $lvResults.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+            $lvResults.View = [System.Windows.Forms.View]::Details
+            $lvResults.FullRowSelect = $true
+            $lvResults.GridLines = $true
+            $lvResults.HideSelection = $false
+            $lvResults.Font = $script:uiFont
+            $lvResults.SmallImageList = $rowSpacer
+            [void]$lvResults.Columns.Add($colIdxText, 55)
+            [void]$lvResults.Columns.Add($colNameText, 300)
+            [void]$lvResults.Columns.Add("处理结果", 415)
+
+            $altBg = [System.Drawing.Color]::FromArgb(248, 250, 252)
+            $okColor = [System.Drawing.Color]::FromArgb(21, 128, 61)
+            $errColor = [System.Drawing.Color]::FromArgb(185, 28, 28)
+            $skipColor = [System.Drawing.Color]::FromArgb(180, 83, 9)
+            $cancelColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
+
+            $rowIdx = 0
+            $lvResults.BeginUpdate()
+            try {
+                foreach ($rowInfo in $parsedRows) {
+                    $colNo = [string]$rowInfo.No
+                    $colName = [string]$rowInfo.Name
+                    $colRes = [string]$rowInfo.Result
+
+                    $lvi = New-Object System.Windows.Forms.ListViewItem($colNo)
+                    $lvi.UseItemStyleForSubItems = $false
+                    if (($rowIdx % 2) -eq 1) {
+                        $lvi.BackColor = $altBg
+                    }
+                    [void]$lvi.SubItems.Add($colName)
+                    $resSub = $lvi.SubItems.Add($colRes)
+                    if (($rowIdx % 2) -eq 1) {
+                        $lvi.SubItems[1].BackColor = $altBg
+                        $resSub.BackColor = $altBg
+                    }
+
+                    $resSub.ForeColor = Get-ResultStatusColor -StatusText $colRes -DefaultColor $lvResults.ForeColor
+
+                    [void]$lvResults.Items.Add($lvi)
+                    $rowIdx++
+                }
+            } finally {
+                $lvResults.EndUpdate()
+            }
+            $sumForm.Controls.Add($lvResults)
+
+            $lblStats = New-Object System.Windows.Forms.Label
+            $lblStats.Location = New-Object System.Drawing.Point(16, 414)
+            $lblStats.Size = New-Object System.Drawing.Size(570, 28)
+            $lblStats.Anchor = ([System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+            $lblStats.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+            $lblStats.Font = $script:uiFont
+            $lblStats.Text = ("成功：{0}    错误：{1}    跳过：{2}    取消：{3}    总用时：{4}" -f $successCount, $errorCount, $skippedCount, $cancelledCount, $displayElapsed)
+            $sumForm.Controls.Add($lblStats)
+
+            $btnCopy = New-Object System.Windows.Forms.Button
+            $btnCopy.Location = New-Object System.Drawing.Point(604, 411)
+            $btnCopy.Size = New-Object System.Drawing.Size(96, 34)
+            $btnCopy.Anchor = ([System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Right)
+            $btnCopy.Text = "复制结果"
+            $plainSummary = (($copyLines -join "`r`n") + "`r`n" + $lblStats.Text)
+            $btnCopy.Add_Click({
+                try {
+                    [System.Windows.Forms.Clipboard]::SetText($plainSummary)
+                    $btnCopy.Text = "已复制"
+                } catch {}
+            })
+            $sumForm.Controls.Add($btnCopy)
+
+            $btnClose = New-Object System.Windows.Forms.Button
+            $btnClose.Location = New-Object System.Drawing.Point(710, 411)
+            $btnClose.Size = New-Object System.Drawing.Size(100, 34)
+            $btnClose.Anchor = ([System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Right)
+            $btnClose.Text = $okBtnText
+            $btnClose.DialogResult = [System.Windows.Forms.DialogResult]::OK
+            $sumForm.Controls.Add($btnClose)
+            $sumForm.AcceptButton = $btnClose
+            $sumForm.CancelButton = $btnClose
+
+            $sumForm.Add_Resize({
+                $avail = $lvResults.ClientSize.Width - $lvResults.Columns[0].Width - $lvResults.Columns[1].Width - 6
+                if ($avail -ge 180) {
+                    $lvResults.Columns[2].Width = $avail
+                }
+            })
+
+            $sumForm.Add_Shown({
+                $sumForm.Activate()
+                $btnClose.Focus()
+            })
+            [void]$sumForm.ShowDialog()
+        } finally {
+            $rowSpacer.Dispose()
+            $sumForm.Dispose()
         }
     }
 
-    $argsList.Add($OutArchivePath)
-    foreach ($p in $InputPaths) {
-        $argsList.Add($p)
-    }
-
-    if ($ExcludeSysFiles) {
-        $argsList.Add("-xr!Thumbs.db")
-        $argsList.Add("-xr!desktop.ini")
-        $argsList.Add("-xr!.DS_Store")
-    }
-
-    return $argsList.ToArray()
-}
-
-$results = New-Object System.Collections.Generic.List[string]
-$idx = 0
-
-$form = New-Object System.Windows.Forms.Form
-try {
-    $form.Text = $titleText
-    $form.Size = New-Object System.Drawing.Size(408, 140)
-    $form.StartPosition = "CenterScreen"
-    $form.TopMost = $true
-    $form.FormBorderStyle = "FixedDialog"
-    $form.MaximizeBox = $false
-    $form.MinimizeBox = $false
-
-    $btnZip = New-Object System.Windows.Forms.Button
-    $btnZip.Location = New-Object System.Drawing.Point(25, 35)
-    $btnZip.Size = New-Object System.Drawing.Size(100, 40)
-    $btnZip.Text = $zipText
-    $btnZip.Add_Click({ $form.Tag = "Zip"; $form.Close() })
-    $form.Controls.Add($btnZip)
-
-    $btnUnzip = New-Object System.Windows.Forms.Button
-    $btnUnzip.Location = New-Object System.Drawing.Point(143, 35)
-    $btnUnzip.Size = New-Object System.Drawing.Size(100, 40)
-    $btnUnzip.Text = $unzipText
-    $btnUnzip.Add_Click({ $form.Tag = "MergeUnzip"; $form.Close() })
-    $form.Controls.Add($btnUnzip)
-
-    $btnOpenMain = New-Object System.Windows.Forms.Button
-    $btnOpenMain.Location = New-Object System.Drawing.Point(261, 35)
-    $btnOpenMain.Size = New-Object System.Drawing.Size(105, 40)
-    $btnOpenMain.Text = $openMainText
-    $btnOpenMain.Add_Click({ $form.Tag = "OpenMain"; $form.Close() })
-    $form.Controls.Add($btnOpenMain)
-
-    [void]$form.ShowDialog()
-    $Mode = $form.Tag
-} finally {
-    $form.Dispose()
-}
-
-if ([string]::IsNullOrEmpty($Mode)) {
-    exit 0
-}
-if ($Mode -eq "OpenMain") {
-    Open-7zMainProgram
-    exit 0
-}
-
-$ZipMode = $null
-if ($Mode -eq "Zip") {
-    $subForm = New-Object System.Windows.Forms.Form
-    try {
-        $subForm.Text = $zipModeTitle
-        $subForm.Size = New-Object System.Drawing.Size(320, 140)
-        $subForm.StartPosition = "CenterScreen"
-        $subForm.TopMost = $true
-        $subForm.FormBorderStyle = "FixedDialog"
-        $subForm.MaximizeBox = $false
-        $subForm.MinimizeBox = $false
-
-        $btnSep = New-Object System.Windows.Forms.Button
-        $btnSep.Location = New-Object System.Drawing.Point(30, 35)
-        $btnSep.Size = New-Object System.Drawing.Size(115, 40)
-        $btnSep.Text = $sepZipText
-        $btnSep.Add_Click({ $subForm.Tag = "Separate"; $subForm.Close() })
-        $subForm.Controls.Add($btnSep)
-
-        $btnOne = New-Object System.Windows.Forms.Button
-        $btnOne.Location = New-Object System.Drawing.Point(165, 35)
-        $btnOne.Size = New-Object System.Drawing.Size(115, 40)
-        $btnOne.Text = $oneZipText
-        $btnOne.Add_Click({ $subForm.Tag = "Single"; $subForm.Close() })
-        $subForm.Controls.Add($btnOne)
-
-        [void]$subForm.ShowDialog()
-        $ZipMode = $subForm.Tag
-    } finally {
-        $subForm.Dispose()
-    }
-    if ([string]::IsNullOrEmpty($ZipMode)) {
-        exit 0
-    }
-}
-
-$firstPath = $files[0].FullName.TrimEnd('\')
-$outDir = Get-SafeParentDir -Path $firstPath
-
-$zipOpts = $null
-$archiveBase = $null
-$outZip = $null
-
-if ($Mode -eq "Zip") {
-    $zipOpts = Show-ArchiveSettingsDialog -DefaultPassword ""
-    if ($null -eq $zipOpts) {
-        exit 0
-    }
-    $extName = Get-OutputExtension -Opts $zipOpts
-
-    if ($ZipMode -eq "Single") {
-        while ($true) {
-            $defVal = if ([string]::IsNullOrEmpty($archiveBase)) { $defaultArchiveName } else { $archiveBase }
-            $inputName = Show-TopInputBox -Prompt $zipNamePrompt -Title $oneZipText -DefaultValue $defVal
-            if ($null -eq $inputName) {
-                Show-TopMessage -Message $cancelMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Information)
-                exit 0
+    function Find-7zFMPath {
+        $fmCandidates = New-Object 'System.Collections.Generic.List[string]'
+        $fmSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        $addFm = {
+            param([string]$p)
+            if ([string]::IsNullOrWhiteSpace($p)) { return }
+            $c = $p.Trim().Trim('"')
+            if ([string]::Equals([IO.Path]::GetFileName($c), "7zFM.exe", [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $c -PathType Leaf)) {
+                if ($fmSeen.Add($c)) { $fmCandidates.Add($c) }
             }
-            $inputName = $inputName.Trim()
-            if ([string]::IsNullOrEmpty($inputName)) {
-                $inputName = $defaultArchiveName
+        }
+
+        & $addFm $zFMHint
+        if (-not [string]::IsNullOrWhiteSpace($z7Dir)) {
+            & $addFm (Join-Path $z7Dir "7zFM.exe")
+        }
+
+        $regPaths = @(
+            'HKLM:\SOFTWARE\7-Zip',
+            'HKLM:\SOFTWARE\WOW6432Node\7-Zip',
+            'HKCU:\SOFTWARE\7-Zip'
+        )
+        foreach ($rp in $regPaths) {
+            if (Test-Path -LiteralPath $rp) {
+                $p = (Get-ItemProperty -LiteralPath $rp -ErrorAction SilentlyContinue).Path
+                if (-not [string]::IsNullOrWhiteSpace($p)) {
+                    & $addFm (Join-Path ($p.Trim().Trim('"')) '7zFM.exe')
+                }
             }
-            if (-not (Test-ValidFileName -Name $inputName)) {
-                Show-TopMessage -Message $invalidNameMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
-                $archiveBase = $defaultArchiveName
-                continue
+        }
+
+        if ($env:ProgramFiles) { & $addFm (Join-Path (Join-Path $env:ProgramFiles '7-Zip') '7zFM.exe') }
+        if (${env:ProgramFiles(x86)}) { & $addFm (Join-Path (Join-Path ${env:ProgramFiles(x86)} '7-Zip') '7zFM.exe') }
+
+        $quickerDir = Join-Path $env:LOCALAPPDATA 'Quicker'
+        & $addFm (Join-Path (Join-Path $quickerDir '7-Zip') '7zFM.exe')
+        if (Test-Path -LiteralPath $quickerDir -PathType Container) {
+            Get-ChildItem -LiteralPath $quickerDir -Filter '7zFM.exe' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+                & $addFm $_.FullName
             }
-            $archiveBase = $inputName
-            if (Test-ArchiveOrVolumesExist -OutDir $outDir -BaseName $archiveBase -ExtName $extName) {
-                Show-TopMessage -Message ($archiveBase + "." + $extName + "`r`n$dupNameMsg") -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
-                $archiveBase = $archiveBase + "_1"
-                continue
+        }
+
+        foreach ($cand in $fmCandidates) {
+            $candDir = Split-Path -Parent $cand
+            if (Test-Path -LiteralPath (Join-Path $candDir "7z.dll") -PathType Leaf) {
+                return $cand
             }
-            $outZip = Join-Path $outDir ($archiveBase + "." + $extName)
-            break
+        }
+        if ($fmCandidates.Count -gt 0) {
+            return $fmCandidates[0]
+        }
+        return $null
+    }
+
+    function Open-7zMainProgram {
+        $z7FM = Find-7zFMPath
+        if ([string]::IsNullOrWhiteSpace($z7FM) -or -not (Test-Path -LiteralPath $z7FM -PathType Leaf)) {
+            Show-TopMessage -Message $no7zFMMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
+            return
+        }
+        $fmDir = Split-Path -Parent $z7FM
+        if (-not (Test-Path -LiteralPath (Join-Path $fmDir "7z.dll") -PathType Leaf)) {
+            Show-TopMessage -Message ($missingFMDllMsg + "`r`n" + $fmDir) -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Error)
+            return
+        }
+        try {
+            Start-Process -FilePath $z7FM -ErrorAction Stop
+        } catch {
+            Show-TopMessage -Message ("无法启动 7zFM.exe：" + $_.Exception.Message) -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Error)
         }
     }
-}
 
-$script:isPaused = $false
-$script:isStopped = $false
-$script:allowCloseProgForm = $false
-
-$progForm = New-Object System.Windows.Forms.Form
-$progForm.Text = $progTitle
-$progForm.Size = New-Object System.Drawing.Size(650, 385)
-$progForm.StartPosition = "CenterScreen"
-$progForm.TopMost = $true
-$progForm.FormBorderStyle = "FixedDialog"
-$progForm.MaximizeBox = $false
-$progForm.MinimizeBox = $true
-$progForm.Add_FormClosing({
-    param($sender, $e)
-    if (-not $script:allowCloseProgForm) {
-        $e.Cancel = $true
-        $script:isStopped = $true
-        $script:isPaused = $false
-    }
-})
-
-$listView = New-Object System.Windows.Forms.ListView
-$listView.Location = New-Object System.Drawing.Point(14, 14)
-$listView.Size = New-Object System.Drawing.Size(606, 276)
-$listView.View = [System.Windows.Forms.View]::Details
-$listView.FullRowSelect = $true
-$listView.GridLines = $true
-[void]$listView.Columns.Add($colIdxText, 55)
-[void]$listView.Columns.Add($colNameText, 210)
-[void]$listView.Columns.Add($colStatusText, 335)
-$progForm.Controls.Add($listView)
-
-$btnPause = New-Object System.Windows.Forms.Button
-$btnPause.Location = New-Object System.Drawing.Point(290, 302)
-$btnPause.Size = New-Object System.Drawing.Size(95, 32)
-$btnPause.Text = $pauseBtnText
-$progForm.Controls.Add($btnPause)
-
-$btnStop = New-Object System.Windows.Forms.Button
-$btnStop.Location = New-Object System.Drawing.Point(398, 302)
-$btnStop.Size = New-Object System.Drawing.Size(105, 32)
-$btnStop.Text = $stopBtnText
-$progForm.Controls.Add($btnStop)
-
-$btnPause.Add_Click({
-    if (-not $script:isPaused) {
-        $script:isPaused = $true
-        $btnPause.Text = $resumeBtnText
-    } else {
-        $script:isPaused = $false
-        $btnPause.Text = $pauseBtnText
-    }
-})
-
-$btnStop.Add_Click({
-    $script:isStopped = $true
-    $script:isPaused = $false
-    $btnPause.Enabled = $false
-    $btnStop.Enabled = $false
-})
-
-$rowMap = @{}
-$rowCounter = 0
-foreach ($f in $files) {
-    $rowCounter++
-    $fName = Split-Path -Leaf ($f.FullName.TrimEnd('\'))
-    if ([string]::IsNullOrEmpty($fName)) { $fName = $f.FullName }
-    $lvi = New-Object System.Windows.Forms.ListViewItem("$rowCounter")
-    [void]$lvi.SubItems.Add($fName)
-    [void]$lvi.SubItems.Add($waitStatusText)
-    [void]$listView.Items.Add($lvi)
-    $rowMap[$rowCounter] = $lvi
-}
-
-function Set-ProgressStatus {
-    param(
-        [int]$RowIndex,
-        [string]$StatusText
-    )
-    if ($rowMap.ContainsKey($RowIndex)) {
-        $targetRow = $rowMap[$RowIndex]
-        $targetRow.SubItems[2].Text = $StatusText
-        $targetRow.EnsureVisible()
-    }
-    $progForm.Refresh()
-    [System.Windows.Forms.Application]::DoEvents()
-}
-
-function Wait-IfPausedOrStopped {
-    param([int]$ActiveRow = 0)
-    $prevStatus = $null
-    if ($ActiveRow -gt 0 -and $rowMap.ContainsKey($ActiveRow)) {
-        $prevStatus = $rowMap[$ActiveRow].SubItems[2].Text
-    }
-    while ($script:isPaused -and (-not $script:isStopped)) {
-        if ($ActiveRow -gt 0 -and $rowMap.ContainsKey($ActiveRow) -and $rowMap[$ActiveRow].SubItems[2].Text -ne $pausedStatusText) {
-            $rowMap[$ActiveRow].SubItems[2].Text = $pausedStatusText
+    function Assert-7zReadyBeforeAction {
+        if ([string]::IsNullOrWhiteSpace($z7) -or -not (Test-Path -LiteralPath $z7 -PathType Leaf)) {
+            Show-TopMessage -Message ($missing7zExeMsg + "`r`n" + $z7) -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Error)
+            return $false
         }
-        $progForm.Refresh()
-        [System.Windows.Forms.Application]::DoEvents()
-        Start-Sleep -Milliseconds 120
+        $dllPath = Join-Path $z7Dir "7z.dll"
+        if (-not (Test-Path -LiteralPath $dllPath -PathType Leaf)) {
+            Show-TopMessage -Message ($missing7zDllMsg + "`r`n" + $z7Dir) -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Error)
+            return $false
+        }
+        return $true
     }
-    if (-not $script:isStopped -and $ActiveRow -gt 0 -and $rowMap.ContainsKey($ActiveRow) -and $null -ne $prevStatus) {
-        if ($rowMap[$ActiveRow].SubItems[2].Text -eq $pausedStatusText) {
-            $rowMap[$ActiveRow].SubItems[2].Text = $prevStatus
-            $progForm.Refresh()
+
+    function Format-7zArgEscaped {
+        param([string]$Arg)
+        if ($null -eq $Arg) { return '""' }
+        if ($Arg.Length -eq 0) { return '""' }
+        if ($Arg -notmatch '[\s"]') { return $Arg }
+        $sb = New-Object System.Text.StringBuilder
+        [void]$sb.Append('"')
+        $bsCount = 0
+        for ($i = 0; $i -lt $Arg.Length; $i++) {
+            $ch = $Arg[$i]
+            if ($ch -eq '\') {
+                $bsCount++
+            } elseif ($ch -eq '"') {
+                if ($bsCount -gt 0) {
+                    [void]$sb.Append('\', $bsCount * 2)
+                    $bsCount = 0
+                }
+                [void]$sb.Append('\"')
+            } else {
+                if ($bsCount -gt 0) {
+                    [void]$sb.Append('\', $bsCount)
+                    $bsCount = 0
+                }
+                [void]$sb.Append($ch)
+            }
+        }
+        if ($bsCount -gt 0) {
+            [void]$sb.Append('\', $bsCount * 2)
+        }
+        [void]$sb.Append('"')
+        return $sb.ToString()
+    }
+
+    if (-not ('Quicker7zStreamReaderV2' -as [type])) {
+        Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Collections.Concurrent;
+
+public sealed class Quicker7zStreamReaderV2 : IDisposable
+{
+    private readonly StreamReader reader;
+    private readonly Thread worker;
+    private volatile bool completed;
+    public readonly ConcurrentQueue<string> Lines = new ConcurrentQueue<string>();
+    public bool Completed { get { return completed; } }
+
+    public Quicker7zStreamReaderV2(StreamReader input)
+    {
+        reader = input;
+        worker = new Thread(ReadLoop);
+        worker.IsBackground = true;
+        worker.Name = "7-Zip output reader";
+        worker.Start();
+    }
+
+    private void ReadLoop()
+    {
+        StringBuilder line = new StringBuilder();
+        bool previousWasCR = false;
+        try
+        {
+            int value;
+            while ((value = reader.Read()) >= 0)
+            {
+                char ch = (char)value;
+                if (ch == '\r')
+                {
+                    Lines.Enqueue(line.ToString());
+                    line.Length = 0;
+                    previousWasCR = true;
+                }
+                else if (ch == '\n')
+                {
+                    if (!previousWasCR)
+                    {
+                        Lines.Enqueue(line.ToString());
+                        line.Length = 0;
+                    }
+                    previousWasCR = false;
+                }
+                else
+                {
+                    previousWasCR = false;
+                    line.Append(ch);
+                    if (line.Length > 32768)
+                    {
+                        Lines.Enqueue(line.ToString());
+                        line.Length = 0;
+                    }
+                }
+            }
+            if (line.Length > 0) Lines.Enqueue(line.ToString());
+        }
+        catch
+        {
+            try
+            {
+                byte[] drainBuf = new byte[4096];
+                while (reader.BaseStream.Read(drainBuf, 0, drainBuf.Length) > 0) { }
+            }
+            catch { }
+        }
+        finally { completed = true; }
+    }
+
+    public bool TryDequeue(out string line) { return Lines.TryDequeue(out line); }
+    public void Dispose()
+    {
+        try { if (worker.IsAlive) worker.Join(500); } catch { }
+        try { reader.Dispose(); } catch { }
+    }
+}
+'@ -ErrorAction Stop | Out-Null
+    }
+
+    if (-not ('Quicker7zProcessControl' -as [type])) {
+        Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class Quicker7zProcessControl
+{
+    [DllImport("ntdll.dll")]
+    public static extern int NtSuspendProcess(IntPtr processHandle);
+    [DllImport("ntdll.dll")]
+    public static extern int NtResumeProcess(IntPtr processHandle);
+}
+'@ -ErrorAction Stop | Out-Null
+    }
+
+    function Invoke-7zProcess {
+        param(
+            [string]$ExePath,
+            [string[]]$ArgumentList,
+            [bool]$PumpEvents = $true,
+            [object[]]$ProgressItems = @()
+        )
+        $opLabel = if ($Mode -eq 'MergeUnzip') { '解压' } else { '压缩' }
+        if ($null -ne $script:progressElapsedLabel) {
+            $script:progressElapsedLabel.Text = '已用时间：00:00:00'
+            $script:progressPercentLabel.Text = "$($opLabel)进度：正在启动"
+            $script:progressCurrentLabel.Text = '当前处理：正在启动 7-Zip…'
+            $script:progressBar.Value = 0
             [System.Windows.Forms.Application]::DoEvents()
         }
-    }
-    return (-not $script:isStopped)
-}
 
-function Mark-RemainingAsStopped {
-    param([int]$StartIndex)
-    for ($k = $StartIndex; $k -le $files.Count; $k++) {
-        $kName = Split-Path -Leaf ($files[$k - 1].FullName.TrimEnd('\'))
-        if ([string]::IsNullOrEmpty($kName)) { $kName = $files[$k - 1].FullName }
-        $msg = "$errMark $reasonStopped"
-        Set-ProgressStatus -RowIndex $k -StatusText $msg
-        $results.Add("$k $kName - $msg")
-    }
-}
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $ExePath
+        $psi.Arguments = (($ArgumentList | ForEach-Object { Format-7zArgEscaped -Arg $_ }) -join ' ')
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.StandardOutputEncoding = [System.Text.Encoding]::Default
+        $psi.StandardErrorEncoding = [System.Text.Encoding]::Default
 
-function Resolve-UniqueTargetName {
-    param(
-        [int]$RowIndex,
-        [string]$ItemDir,
-        [string]$InitialBase,
-        [string]$ExtName,
-        [string]$DisplayName
-    )
-    $targetBase = $InitialBase
-    while ($true) {
-        if (-not (Test-ArchiveOrVolumesExist -OutDir $ItemDir -BaseName $targetBase -ExtName $ExtName)) {
-            return $targetBase
+        $proc = New-Object System.Diagnostics.Process
+        $proc.StartInfo = $psi
+        $stdoutReader = $null
+        $stderrReader = $null
+        $outQueue = New-Object 'System.Collections.Generic.Queue[string]'
+        $outputState = @{
+            PasswordSignal = $false
+            EncryptedSignal = $false
+            ProgressPercent = -1
+            ProgressLine = ''
         }
-        if (-not (Wait-IfPausedOrStopped -ActiveRow $RowIndex)) {
-            return $null
-        }
-        Set-ProgressStatus -RowIndex $RowIndex -StatusText $waitNameStatusText
-        Show-TopMessage -Message ($targetBase + "." + $ExtName + "`r`n$dupNameMsg") -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
-        $newBase = Show-TopInputBox -Prompt "$DisplayName`r`n$sepDupPrompt" -Title $sepZipText -DefaultValue ($targetBase + "_1")
-        if ([string]::IsNullOrWhiteSpace($newBase)) {
-            return $null
-        }
-        $candidate = $newBase.Trim()
-        if (-not (Test-ValidFileName -Name $candidate)) {
-            Show-TopMessage -Message $invalidNameMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
-            continue
-        }
-        $targetBase = $candidate
-    }
-}
-
-function Move-StageToMergeDir {
-    param(
-        [string]$StageDir,
-        [string]$MergeDir
-    )
-    $stageNorm = [System.IO.Path]::GetFullPath($StageDir).TrimEnd('\')
-    Get-ChildItem -LiteralPath $stageNorm -Force | ForEach-Object {
-        $destPath = Join-Path $MergeDir $_.Name
-        if ($_.PSIsContainer) {
-            if ((Test-Path -LiteralPath $destPath) -and (-not (Test-Path -LiteralPath $destPath -PathType Container))) {
-                throw "目标路径已存在同名文件：$destPath"
+        $exitCode = -1
+        $processSuspended = $false
+        $script:zipActiveProgressRow = 0
+        $script:zipActiveProgressOrdinal = 0
+        $progressByLeaf = New-Object 'System.Collections.Generic.Dictionary[string, object]' ([StringComparer]::OrdinalIgnoreCase)
+        if ($ProgressItems) {
+            $ordIdx = 0
+            foreach ($pi in $ProgressItems) {
+                $ordIdx++
+                $leaf = [string]$pi.Name
+                if (-not [string]::IsNullOrWhiteSpace($leaf) -and (-not $progressByLeaf.ContainsKey($leaf))) {
+                    $progressByLeaf[$leaf] = [pscustomobject]@{ RowIndex = [int]$pi.RowIndex; Name = $leaf; Ordinal = $ordIdx }
+                }
             }
-            if (-not (Test-Path -LiteralPath $destPath)) {
-                New-Item -ItemType Directory -Path $destPath -Force | Out-Null
+        }
+
+        $consumeLine = {
+            param([string]$line)
+            if ($null -eq $line) { return }
+            if ($outQueue.Count -ge 2000) { [void]$outQueue.Dequeue() }
+            $outQueue.Enqueue($line)
+
+            if ($line -match '(?i)wrong password|password is required|enter password|can not open encrypted archive|cannot open encrypted archive|data error in encrypted file|密码错误|需要密码|请输入密码|密碼錯誤') {
+                $outputState.PasswordSignal = $true
             }
-            Get-ChildItem -LiteralPath $_.FullName -Force -Recurse | ForEach-Object {
-                $rel = $_.FullName.Substring($stageNorm.Length).TrimStart('\')
-                $targetItem = Join-Path $MergeDir $rel
-                if ($_.PSIsContainer) {
-                    if (-not (Test-Path -LiteralPath $targetItem)) {
-                        New-Item -ItemType Directory -Path $targetItem -Force | Out-Null
+            if ($line -match '(?im)^Encrypted\s*=\s*\+$') {
+                $outputState.EncryptedSignal = $true
+            }
+            $isProgressRecord = $false
+            $progressTail = ''
+            if ($line -match '(?i)(?:^|\s)(\d{1,3})%\s*(.*)$') {
+                $pctValue = [int]$matches[1]
+                if ($pctValue -ge 0 -and $pctValue -le 100) {
+                    $isProgressRecord = $true
+                    $outputState.ProgressPercent = $pctValue
+                    $progressTail = ([string]$matches[2]).Trim()
+                    $progressTail = [regex]::Replace($progressTail, '^\s*(?:(?:\d+\s*\+|\+)\s*)+', '')
+                    if (-not [string]::IsNullOrWhiteSpace($progressTail)) {
+                        $outputState.ProgressLine = $progressTail
                     }
-                } else {
-                    if (Test-Path -LiteralPath $targetItem -PathType Leaf) {
-                        try { (Get-Item -LiteralPath $targetItem -Force).Attributes = 'Normal' } catch {}
-                    }
-                    Move-Item -LiteralPath $_.FullName -Destination $targetItem -Force
                 }
             }
-        } else {
-            if (Test-Path -LiteralPath $destPath -PathType Leaf) {
-                try { (Get-Item -LiteralPath $destPath -Force).Attributes = 'Normal' } catch {}
-            }
-            Move-Item -LiteralPath $_.FullName -Destination $destPath -Force
-        }
-    }
-}
 
-$progForm.Show()
-$progForm.Refresh()
-[System.Windows.Forms.Application]::DoEvents()
-
-try {
-    if ($Mode -eq "MergeUnzip") {
-        $mergeDir = Join-Path $outDir ([regex]::Unescape("\u89e3\u538b\u5408\u5e76"))
-        if (-not (Test-Path -LiteralPath $mergeDir)) {
-            New-Item -ItemType Directory -Path $mergeDir -Force | Out-Null
-        }
-
-        $batchPwd = $null
-        $applyBatchPwd = $false
-
-        foreach ($item in $files) {
-            $idx++
-            if (-not (Wait-IfPausedOrStopped -ActiveRow $idx)) {
-                Mark-RemainingAsStopped -StartIndex $idx
-                break
-            }
-
-            $fullPath = $item.FullName.TrimEnd('\')
-            $pkgName = Split-Path -Leaf $fullPath
-            $isDir = ($item -is [System.IO.DirectoryInfo]) -or (Test-Path -LiteralPath $fullPath -PathType Container)
-
-            if (-not (Test-IsSupportedArchiveFile -FullPath $fullPath -IsDirectory $isDir)) {
-                $msg = "$errMark $reasonNotArchive"
-                Set-ProgressStatus -RowIndex $idx -StatusText $msg
-                $results.Add("$idx $pkgName - $msg")
-                continue
-            }
-
-            Set-ProgressStatus -RowIndex $idx -StatusText $runningUnzipText
-            $stageDir = Join-Path $mergeDir (".__tmp_" + [guid]::NewGuid().ToString("N"))
-            New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
-
-            $is7zArchive = ($pkgName -match '(?i)\.7z(?:\.\d{3,})?$')
-            $isZipArchive = ($pkgName -match '(?i)\.zip(?:\.\d{3,})?$')
-            $isEncrypted7z = $false
-            $isPasswordRequired = $false
-            $usedBatchThisItem = $false
-            $extractExitCode = 0
-            $last7zOutput = @()
-
-            if ($is7zArchive) {
-                $listRes = Invoke-7zProcess -ExePath $z7 -ArgumentList @("l", "-slt", $fullPath)
-                $last7zOutput = $listRes.Output
-                $listText = ($listRes.Output | ForEach-Object { [string]$_ }) -join "`n"
-                $isEncrypted7z = ($listText -match '(?im)^Encrypted\s*=\s*\+$') -or (Test-7zOutputNeedsPassword -Lines $listRes.Output)
-
-                if ($script:isStopped) {
-                    Remove-PermanentDir -TargetPath $stageDir
-                    Mark-RemainingAsStopped -StartIndex $idx
-                    break
+            $normalizedProgressTail = [regex]::Replace([string]$progressTail, '^\s*(?:(?:\d+\s*\+|\+)\s*)+', '').Trim()
+            if ($isProgressRecord -and ($progressByLeaf.Count -gt 0) -and (-not [string]::IsNullOrWhiteSpace($normalizedProgressTail))) {
+                $matchedItem = $null
+                $topSegment = ($normalizedProgressTail -split '[\\/]', 2)[0].Trim()
+                $leafSegment = [System.IO.Path]::GetFileName($normalizedProgressTail)
+                if (-not [string]::IsNullOrWhiteSpace($topSegment) -and $progressByLeaf.ContainsKey($topSegment)) {
+                    $matchedItem = $progressByLeaf[$topSegment]
+                } elseif (-not [string]::IsNullOrWhiteSpace($leafSegment) -and $progressByLeaf.ContainsKey($leafSegment)) {
+                    $matchedItem = $progressByLeaf[$leafSegment]
                 }
-
-                if ($applyBatchPwd -and -not [string]::IsNullOrEmpty($batchPwd)) {
-                    $usedBatchThisItem = $true
-                    $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList @("x", $fullPath, "-o$stageDir", "-y", ("-p" + $batchPwd))
-                    $last7zOutput = $runRes.Output
-                    $extractExitCode = $runRes.ExitCode
-                } elseif ($isEncrypted7z) {
-                    $extractExitCode = 1
-                } else {
-                    $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList @("x", $fullPath, "-o$stageDir", "-y")
-                    $last7zOutput = $runRes.Output
-                    $extractExitCode = $runRes.ExitCode
-                }
-            } elseif ($isZipArchive) {
-                if ($applyBatchPwd -and (-not [string]::IsNullOrEmpty($batchPwd))) {
-                    $usedBatchThisItem = $true
-                    $z7Args = @("x", $fullPath, "-o$stageDir", "-mcp=936", "-y", ("-p" + $batchPwd))
-                } else {
-                    $z7Args = @("x", $fullPath, "-o$stageDir", "-mcp=936", "-y", "-p__TRY_NO_PWD__")
-                }
-                $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList $z7Args
-                $last7zOutput = $runRes.Output
-                $extractExitCode = $runRes.ExitCode
-                $isPasswordRequired = Test-7zOutputNeedsPassword -Lines $last7zOutput
-            } else {
-                if ($applyBatchPwd -and (-not [string]::IsNullOrEmpty($batchPwd))) {
-                    $usedBatchThisItem = $true
-                    $z7Args = @("x", $fullPath, "-o$stageDir", "-y", ("-p" + $batchPwd))
-                } else {
-                    $z7Args = @("x", $fullPath, "-o$stageDir", "-y")
-                }
-                $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList $z7Args
-                $last7zOutput = $runRes.Output
-                $extractExitCode = $runRes.ExitCode
-                $isPasswordRequired = Test-7zOutputNeedsPassword -Lines $last7zOutput
-            }
-
-            if ($script:isStopped) {
-                Remove-PermanentDir -TargetPath $stageDir
-                Mark-RemainingAsStopped -StartIndex $idx
-                break
-            }
-
-            $skipped = $false
-            $shouldAskPassword = ($isEncrypted7z -or $isPasswordRequired)
-            if ($extractExitCode -ne 0 -and $shouldAskPassword) {
-                $firstAsk = $true
-                while ($extractExitCode -ne 0) {
-                    Remove-PermanentDir -TargetPath $stageDir
-                    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
-
-                    if (-not (Wait-IfPausedOrStopped -ActiveRow $idx)) {
-                        $skipped = $true
-                        break
-                    }
-
-                    if (-not $firstAsk -or $usedBatchThisItem) {
-                        if ($usedBatchThisItem) {
-                            $applyBatchPwd = $false
-                            $batchPwd = $null
-                            $usedBatchThisItem = $false
+                if ($null -ne $matchedItem) {
+                    $outputState.ProgressLine = $matchedItem.Name
+                    if ($matchedItem.Ordinal -ge $script:zipActiveProgressOrdinal) {
+                        if ([int]$matchedItem.RowIndex -ne $script:zipActiveProgressRow) {
+                            if ($script:zipActiveProgressRow -gt 0) {
+                                Set-ProgressStatus -RowIndex $script:zipActiveProgressRow -StatusText '已处理，等待压缩完成'
+                            }
+                            $script:zipActiveProgressRow = [int]$matchedItem.RowIndex
+                            $script:zipActiveProgressOrdinal = $matchedItem.Ordinal
+                            Set-ProgressStatus -RowIndex $script:zipActiveProgressRow -StatusText $runningZipText
                         }
-                        Set-ProgressStatus -RowIndex $idx -StatusText "$errMark $wrongPwdMsg"
-                        Show-TopMessage -Message $wrongPwdMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
-                        $promptText = "$pkgName`r`n$retryPwdPrompt"
-                    } else {
-                        $firstAsk = $false
-                        $promptText = "$pkgName`r`n$needPwdPrompt"
-                    }
-
-                    Set-ProgressStatus -RowIndex $idx -StatusText $waitPwdStatusText
-                    $pwdRes = Show-UnzipPasswordDialog -Prompt $promptText -Title $unzipText -DefaultApplyAll $applyBatchPwd
-                    if ($pwdRes.Cancelled -or [string]::IsNullOrEmpty($pwdRes.Password)) {
-                        $skipped = $true
-                        break
-                    }
-
-                    $tryPwd = $pwdRes.Password
-                    $applyBatchPwd = $pwdRes.ApplyAll
-                    if ($applyBatchPwd) {
-                        $batchPwd = $tryPwd
-                    }
-
-                    if (-not (Wait-IfPausedOrStopped -ActiveRow $idx)) {
-                        $skipped = $true
-                        break
-                    }
-
-                    Set-ProgressStatus -RowIndex $idx -StatusText $runningUnzipText
-                    if ($isZipArchive) {
-                        $z7ArgsRetry = @("x", $fullPath, "-o$stageDir", "-mcp=936", "-y", ("-p" + $tryPwd))
-                    } else {
-                        $z7ArgsRetry = @("x", $fullPath, "-o$stageDir", "-y", ("-p" + $tryPwd))
-                    }
-                    $retryRes = Invoke-7zProcess -ExePath $z7 -ArgumentList $z7ArgsRetry
-                    $last7zOutput = $retryRes.Output
-                    $extractExitCode = $retryRes.ExitCode
-
-                    if ($script:isStopped) {
-                        $skipped = $true
-                        break
-                    }
-
-                    # 若失败原因不再是密码错误（如 CRC 校验失败或磁盘满），立即跳出以免死循环
-                    if ($extractExitCode -ne 0 -and (-not (Test-7zOutputNeedsPassword -Lines $last7zOutput))) {
-                        break
                     }
                 }
-            }
-
-            if ($script:isStopped) {
-                Remove-PermanentDir -TargetPath $stageDir
-                Mark-RemainingAsStopped -StartIndex $idx
-                break
-            }
-
-            if ($skipped) {
-                Remove-PermanentDir -TargetPath $stageDir
-                $msg = "$errMark $reasonPwdOrSkip"
-                Set-ProgressStatus -RowIndex $idx -StatusText $msg
-                $results.Add("$idx $pkgName - $msg")
-            } elseif ($extractExitCode -ne 0) {
-                Remove-PermanentDir -TargetPath $stageDir
-                $detailReason = Format-7zFailureReason -BaseReason $reasonUnzipErr -ExitCode $extractExitCode -OutputLines $last7zOutput
-                $msg = "$errMark $detailReason"
-                Set-ProgressStatus -RowIndex $idx -StatusText $msg
-                $results.Add("$idx $pkgName - $msg")
-            } else {
-                try {
-                    Move-StageToMergeDir -StageDir $stageDir -MergeDir $mergeDir
-                    Remove-PermanentDir -TargetPath $stageDir
-                    Set-ProgressStatus -RowIndex $idx -StatusText $okMark
-                    $results.Add("$idx $pkgName - $okMark")
-                } catch {
-                    Remove-PermanentDir -TargetPath $stageDir
-                    $msg = "$errMark $reasonMoveErr`: $($_.Exception.Message)"
-                    Set-ProgressStatus -RowIndex $idx -StatusText $msg
-                    $results.Add("$idx $pkgName - $msg")
-                }
+            } elseif ($isProgressRecord -and (-not [string]::IsNullOrWhiteSpace($normalizedProgressTail))) {
+                $outputState.ProgressLine = $normalizedProgressTail
             }
         }
-    } else {
-        $extName = Get-OutputExtension -Opts $zipOpts
 
-        if ($ZipMode -eq "Single") {
-            Remove-ArchiveAndVolumes -OutDir $outDir -BaseName $archiveBase -ExtName $extName
+        try {
+            [void]$proc.Start()
+            try { $proc.StandardInput.Close() } catch {}
+            $stdoutReader = [Quicker7zStreamReaderV2]::new($proc.StandardOutput)
+            $stderrReader = [Quicker7zStreamReaderV2]::new($proc.StandardError)
 
-            $validTargets = New-Object System.Collections.Generic.List[string]
-            $validIndices = New-Object System.Collections.Generic.List[int]
+            $processClock = [System.Diagnostics.Stopwatch]::StartNew()
+            $lastProgressPaint = [DateTime]::MinValue
+            $lastCurrentText = "当前处理：正在$($opLabel)，等待 7-Zip 进度…"
 
-            foreach ($item in $files) {
-                $idx++
-                if (-not (Wait-IfPausedOrStopped -ActiveRow $idx)) {
-                    Mark-RemainingAsStopped -StartIndex $idx
-                    $validTargets.Clear()
-                    break
-                }
+            while (-not $proc.HasExited) {
+                $line = $null
+                while ($stdoutReader.TryDequeue([ref]$line)) { & $consumeLine $line; $line = $null }
+                while ($stderrReader.TryDequeue([ref]$line)) { & $consumeLine $line; $line = $null }
 
-                $fullPath = $item.FullName.TrimEnd('\')
-                $itemName = Split-Path -Leaf $fullPath
-                $isDir = ($item -is [System.IO.DirectoryInfo]) -or (Test-Path -LiteralPath $fullPath -PathType Container)
+                if ($PumpEvents) {
+                    [System.Windows.Forms.Application]::DoEvents()
 
-                if ($isDir -or ($itemName -notin @("Thumbs.db", "desktop.ini", ".DS_Store"))) {
-                    $validTargets.Add($fullPath)
-                    $validIndices.Add($idx)
-                    Set-ProgressStatus -RowIndex $idx -StatusText $runningZipText
-                } else {
-                    $msg = "$errMark $reasonFilterSkip"
-                    Set-ProgressStatus -RowIndex $idx -StatusText $msg
-                    $results.Add("$idx $itemName - $msg")
-                }
-            }
-
-            if ($validTargets.Count -gt 0 -and (-not $script:isStopped)) {
-                $z7Args = Build-7zCompressArgs -Opts $zipOpts -OutArchivePath $outZip -InputPaths $validTargets.ToArray() -ExcludeSysFiles $true
-                $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList $z7Args
-                $last7zOutput = $runRes.Output
-                $zipExitCode = $runRes.ExitCode
-
-                if ($script:isStopped) {
-                    Remove-ArchiveAndVolumes -OutDir $outDir -BaseName $archiveBase -ExtName $extName
-                    foreach ($vIdx in $validIndices) {
-                        $vName = Split-Path -Leaf ($files[$vIdx - 1].FullName.TrimEnd('\'))
-                        $msg = "$errMark $reasonStopped"
-                        Set-ProgressStatus -RowIndex $vIdx -StatusText $msg
-                        $results.Add("$vIdx $vName - $msg")
-                    }
-                } elseif ($zipExitCode -eq 0) {
-                    $delFailCount = 0
-                    if ($zipOpts.DeleteSource) {
-                        foreach ($srcPath in $validTargets) {
-                            if (-not (Remove-PermanentTarget -TargetPath $srcPath)) {
-                                $delFailCount++
+                    if ($script:isPaused -and (-not $processSuspended) -and (-not $proc.HasExited)) {
+                        $pauseStatus = [Quicker7zProcessControl]::NtSuspendProcess($proc.Handle)
+                        if ($pauseStatus -ge 0) {
+                            $processSuspended = $true
+                            $processClock.Stop()
+                            if ($null -ne $script:progressCurrentLabel) {
+                                $script:progressCurrentLabel.Text = '当前处理：已暂停'
+                            }
+                        } else {
+                            $script:isPaused = $false
+                            $btnPause.Text = $pauseBtnText
+                            if ($null -ne $script:progressCurrentLabel) {
+                                $script:progressCurrentLabel.Text = "当前处理：暂停失败，继续$($opLabel)"
+                            }
+                        }
+                    } elseif ((-not $script:isPaused) -and $processSuspended -and (-not $proc.HasExited)) {
+                        $resumeStatus = [Quicker7zProcessControl]::NtResumeProcess($proc.Handle)
+                        if ($resumeStatus -ge 0) {
+                            $processSuspended = $false
+                            $processClock.Start()
+                        } else {
+                            $script:isPaused = $true
+                            $btnPause.Text = $resumeBtnText
+                            if ($null -ne $script:progressCurrentLabel) {
+                                $script:progressCurrentLabel.Text = '当前处理：恢复失败，仍处于暂停状态'
                             }
                         }
                     }
-                    $okText = if ($delFailCount -gt 0) { "$okMark $reasonDelSrcErr" } else { $okMark }
-                    foreach ($vIdx in $validIndices) {
-                        $vName = Split-Path -Leaf ($files[$vIdx - 1].FullName.TrimEnd('\'))
-                        Set-ProgressStatus -RowIndex $vIdx -StatusText $okText
-                        $results.Add("$vIdx $vName - $okText")
-                    }
-                } else {
-                    Remove-ArchiveAndVolumes -OutDir $outDir -BaseName $archiveBase -ExtName $extName
-                    $detailZipReason = Format-7zFailureReason -BaseReason $reasonZipErr -ExitCode $zipExitCode -OutputLines $last7zOutput
-                    foreach ($vIdx in $validIndices) {
-                        $vName = Split-Path -Leaf ($files[$vIdx - 1].FullName.TrimEnd('\'))
-                        $msg = "$errMark $detailZipReason"
-                        Set-ProgressStatus -RowIndex $vIdx -StatusText $msg
-                        $results.Add("$vIdx $vName - $msg")
+
+                    if ((-not $processSuspended) -and ($null -ne $script:progressElapsedLabel) -and (([DateTime]::Now - $lastProgressPaint).TotalMilliseconds -ge 150)) {
+                        $lastProgressPaint = [DateTime]::Now
+                        $script:progressElapsedLabel.Text = '已用时间：' + $processClock.Elapsed.ToString('hh\:mm\:ss')
+                        if ($outputState.ProgressPercent -ge 0) {
+                            $script:progressPercentLabel.Text = "$($opLabel)进度：$($outputState.ProgressPercent)%"
+                            $script:progressBar.Value = [Math]::Max(0, [Math]::Min(100, [int]$outputState.ProgressPercent))
+                            if (-not [string]::IsNullOrWhiteSpace($outputState.ProgressLine)) {
+                                $lastCurrentText = '当前处理：' + $outputState.ProgressLine
+                            }
+                        } else {
+                            $script:progressPercentLabel.Text = "$($opLabel)进度：正在读取…"
+                        }
+                        $script:progressCurrentLabel.Text = $lastCurrentText
                     }
                 }
-            } elseif (-not $script:isStopped -and $results.Count -eq 0) {
-                $script:allowCloseProgForm = $true
-                $progForm.Close()
-                Show-TopMessage -Message $noValidMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
-                exit 0
+
+                if ($script:isStopped) {
+                    if ($processSuspended) {
+                        try { [void][Quicker7zProcessControl]::NtResumeProcess($proc.Handle) } catch {}
+                        $processSuspended = $false
+                    }
+                    try { if (-not $proc.HasExited) { $proc.Kill() } } catch {}
+                    try { $proc.WaitForExit() } catch {}
+                    break
+                }
+                [void]$proc.WaitForExit(50)
             }
+
+            try { $proc.WaitForExit() } catch {}
+            $drainClock = [System.Diagnostics.Stopwatch]::StartNew()
+            while (((-not $stdoutReader.Completed) -or (-not $stderrReader.Completed)) -and ($drainClock.Elapsed.TotalSeconds -lt 3)) {
+                $line = $null
+                while ($stdoutReader.TryDequeue([ref]$line)) { & $consumeLine $line; $line = $null }
+                while ($stderrReader.TryDequeue([ref]$line)) { & $consumeLine $line; $line = $null }
+                Start-Sleep -Milliseconds 10
+            }
+            $line = $null
+            while ($stdoutReader.TryDequeue([ref]$line)) { & $consumeLine $line; $line = $null }
+            while ($stderrReader.TryDequeue([ref]$line)) { & $consumeLine $line; $line = $null }
+
+            if (-not $script:isStopped) {
+                $exitCode = $proc.ExitCode
+                if ($null -ne $script:progressElapsedLabel) {
+                    $script:progressPercentLabel.Text = if ($exitCode -eq 0) { "$($opLabel)进度：100%（完成）" } else { "$($opLabel)进度：进程已结束" }
+                    if ($exitCode -eq 0) { $script:progressBar.Value = 100 }
+                    $script:progressElapsedLabel.Text = '已用时间：' + $processClock.Elapsed.ToString('hh\:mm\:ss')
+                    $script:progressCurrentLabel.Text = if ($exitCode -eq 0) { "当前处理：$($opLabel)完成" } else { "当前处理：$($opLabel)进程结束，正在整理结果…" }
+                    [System.Windows.Forms.Application]::DoEvents()
+                }
+            }
+        } finally {
+            try { if ($null -ne $stdoutReader) { $stdoutReader.Dispose() } } catch {}
+            try { if ($null -ne $stderrReader) { $stderrReader.Dispose() } } catch {}
+            try { $proc.Dispose() } catch {}
+        }
+
+        return @{
+            ExitCode        = $exitCode
+            Output          = $outQueue.ToArray()
+            PasswordSignal  = [bool]$outputState.PasswordSignal
+            EncryptedSignal = [bool]$outputState.EncryptedSignal
+            Aborted         = [bool]$script:isStopped
+        }
+    }
+
+    function Format-7zFailureReason {
+        param(
+            [string]$BaseReason,
+            [object]$ExitCode,
+            [object[]]$OutputLines
+        )
+        $codeStr = if ($null -eq $ExitCode) { "null" } else { [string]$ExitCode }
+        $text = (($OutputLines | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ }) -join "`n").Trim()
+        $detail = $null
+        if ($text -match '(?i)can not load.*7z\.dll|cannot load.*7z\.dll|7z\.dll') {
+            $detail = "缺少或无法加载 7z.dll"
+        } elseif ($text -match '(?i)can not open the file as.*archive|cannot open the file as.*archive|is not archive') {
+            $detail = "文件损坏或非有效压缩包"
+        } elseif ($text -match '(?i)data error|crc failed') {
+            $detail = "数据校验错误（CRC失败或文件损坏）"
+        } elseif ($text -match '(?i)unsupported method') {
+            $detail = "不支持的压缩算法"
+        } elseif ($text -match '(?i)access is denied|being used by another process|sharing violation') {
+            $detail = "文件被占用或权限不足"
+        } elseif ($text -match '(?i)there is not enough space|no space left') {
+            $detail = "磁盘空间不足"
+        } elseif (-not [string]::IsNullOrWhiteSpace($text)) {
+            $errLines = @($text -split "[\r\n]+" | Where-Object { $_ -match '(?i)error|fail|cannot|can not|warning' } | Select-Object -Last 1)
+            if ($errLines.Count -gt 0) {
+                $detail = $errLines[0].Trim()
+            } else {
+                $allLines = @($text -split "[\r\n]+" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 1)
+                if ($allLines.Count -gt 0) { $detail = $allLines[0].Trim() }
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($detail)) {
+            if ($detail.Length -gt 80) { $detail = $detail.Substring(0, 80) + "..." }
+            return "$BaseReason [ExitCode=$codeStr]: $detail"
+        }
+        return "$BaseReason [ExitCode=$codeStr]"
+    }
+
+    $selectedCount = 0
+    [void][int]::TryParse($rawSelCount, [ref]$selectedCount)
+    if (($selectedCount -le 0) -and [string]::IsNullOrWhiteSpace($rawSelList)) {
+        Open-7zMainProgram
+        Exit-Clean 0
+    }
+
+    if (-not (Assert-7zReadyBeforeAction)) {
+        Exit-Clean 1
+    }
+
+    $files = New-Object 'System.Collections.Generic.List[System.IO.FileSystemInfo]'
+    if (-not [string]::IsNullOrWhiteSpace($rawSelList)) {
+        foreach ($rawItem in ($rawSelList -split '[\r\n|]+')) {
+            $cleanP = $rawItem.Trim().Trim('"')
+            if ([string]::IsNullOrWhiteSpace($cleanP)) { continue }
+            if (Test-Path -LiteralPath $cleanP -PathType Container) {
+                $files.Add((New-Object System.IO.DirectoryInfo($cleanP)))
+            } elseif (Test-Path -LiteralPath $cleanP -PathType Leaf) {
+                $files.Add((New-Object System.IO.FileInfo($cleanP)))
+            }
+        }
+    }
+
+    if ($files.Count -eq 0) {
+        if ($selectedCount -le 0) {
+            Open-7zMainProgram
+            Exit-Clean 0
+        }
+        Show-TopMessage -Message $noSelectionMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
+        Exit-Clean 1
+    }
+
+    function Convert-VolumeTo7zArg {
+        param([string]$VolInput)
+        if ([string]::IsNullOrWhiteSpace($VolInput)) {
+            return $null
+        }
+        $s = $VolInput.Trim()
+        if ($s -match '^([0-9]+\s*[KMGkmg]?)\b') {
+            $token = ($matches[1] -replace '\s+', '').ToUpper()
+            if ($token -match '^[0-9]+$') {
+                return ("-v" + $token + "b")
+            }
+            return ("-v" + $token)
+        }
+        return $null
+    }
+
+    function Show-ArchiveSettingsDialog {
+        param([string]$DefaultPassword = "")
+
+        $cpuCount = [Environment]::ProcessorCount
+        if ($cpuCount -lt 1) { $cpuCount = 1 }
+        $memStats = Get-MemoryStatsMB
+
+        $dlg = New-Object System.Windows.Forms.Form
+        try {
+            $dlg.Text = $addZipTitle
+            $dlg.Size = New-Object System.Drawing.Size(650, 465)
+            $dlg.StartPosition = "CenterScreen"
+            $dlg.TopMost = $true
+            $dlg.FormBorderStyle = "FixedDialog"
+            $dlg.MaximizeBox = $false
+            $dlg.MinimizeBox = $false
+            $dlg.Font = $script:uiFont
+
+            $lblFmt = New-Object System.Windows.Forms.Label
+            $lblFmt.Location = New-Object System.Drawing.Point(18, 20)
+            $lblFmt.Size = New-Object System.Drawing.Size(120, 22)
+            $lblFmt.Text = $fmtLabelText
+            $dlg.Controls.Add($lblFmt)
+
+            $cmbFmt = New-Object System.Windows.Forms.ComboBox
+            $cmbFmt.Location = New-Object System.Drawing.Point(145, 17)
+            $cmbFmt.Size = New-Object System.Drawing.Size(175, 24)
+            $cmbFmt.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+            [void]$cmbFmt.Items.AddRange(@("zip", "7z", "tar"))
+            $cmbFmt.SelectedItem = "zip"
+            $dlg.Controls.Add($cmbFmt)
+
+            $lblLvl = New-Object System.Windows.Forms.Label
+            $lblLvl.Location = New-Object System.Drawing.Point(18, 56)
+            $lblLvl.Size = New-Object System.Drawing.Size(120, 22)
+            $lblLvl.Text = $lvlLabelText
+            $dlg.Controls.Add($lblLvl)
+
+            $cmbLvl = New-Object System.Windows.Forms.ComboBox
+            $cmbLvl.Location = New-Object System.Drawing.Point(145, 53)
+            $cmbLvl.Size = New-Object System.Drawing.Size(175, 24)
+            $cmbLvl.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+            $lvlItems = @(
+                "0 - 仅存储",
+                "1 - 极速压缩",
+                "2",
+                "3 - 快速压缩",
+                "4",
+                "5 - 标准压缩",
+                "6",
+                "7 - 最大压缩",
+                "8",
+                "9 - 极限压缩"
+            )
+            [void]$cmbLvl.Items.AddRange($lvlItems)
+            $cmbLvl.SelectedIndex = 5
+            $dlg.Controls.Add($cmbLvl)
+
+            $lblMethod = New-Object System.Windows.Forms.Label
+            $lblMethod.Location = New-Object System.Drawing.Point(18, 92)
+            $lblMethod.Size = New-Object System.Drawing.Size(120, 22)
+            $lblMethod.Text = $methodLabelText
+            $dlg.Controls.Add($lblMethod)
+
+            $cmbMethod = New-Object System.Windows.Forms.ComboBox
+            $cmbMethod.Location = New-Object System.Drawing.Point(145, 89)
+            $cmbMethod.Size = New-Object System.Drawing.Size(175, 24)
+            $cmbMethod.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+            $dlg.Controls.Add($cmbMethod)
+
+            $lblThreads = New-Object System.Windows.Forms.Label
+            $lblThreads.Location = New-Object System.Drawing.Point(18, 128)
+            $lblThreads.Size = New-Object System.Drawing.Size(120, 22)
+            $lblThreads.Text = $threadsLabelText
+            $dlg.Controls.Add($lblThreads)
+
+            $cmbThreads = New-Object System.Windows.Forms.ComboBox
+            $cmbThreads.Location = New-Object System.Drawing.Point(145, 125)
+            $cmbThreads.Size = New-Object System.Drawing.Size(175, 24)
+            $cmbThreads.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+            $defaultThreads = [math]::Max(1, [int][math]::Ceiling($cpuCount / 2))
+            [void]$cmbThreads.Items.Add("* $defaultThreads")
+            $maxThreadList = [math]::Max($cpuCount, 16)
+            for ($t = 1; $t -le $maxThreadList; $t++) {
+                [void]$cmbThreads.Items.Add("$t")
+            }
+            $cmbThreads.SelectedIndex = 0
+            $dlg.Controls.Add($cmbThreads)
+
+            $lblMemUse = New-Object System.Windows.Forms.Label
+            $lblMemUse.Location = New-Object System.Drawing.Point(18, 164)
+            $lblMemUse.Size = New-Object System.Drawing.Size(120, 22)
+            $lblMemUse.Text = $memUseLabelText
+            $dlg.Controls.Add($lblMemUse)
+
+            $cmbMemUse = New-Object System.Windows.Forms.ComboBox
+            $cmbMemUse.Location = New-Object System.Drawing.Point(145, 161)
+            $cmbMemUse.Size = New-Object System.Drawing.Size(175, 24)
+            $cmbMemUse.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+            [void]$cmbMemUse.Items.AddRange(@("* 80%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"))
+            $cmbMemUse.SelectedIndex = 0
+            $dlg.Controls.Add($cmbMemUse)
+
+            $lblMemInfo = New-Object System.Windows.Forms.Label
+            $lblMemInfo.Location = New-Object System.Drawing.Point(18, 190)
+            $lblMemInfo.Size = New-Object System.Drawing.Size(305, 20)
+            $dlg.Controls.Add($lblMemInfo)
+
+            $lblVol = New-Object System.Windows.Forms.Label
+            $lblVol.Location = New-Object System.Drawing.Point(18, 222)
+            $lblVol.Size = New-Object System.Drawing.Size(125, 22)
+            $lblVol.Text = $volLabelText
+            $dlg.Controls.Add($lblVol)
+
+            $cmbVol = New-Object System.Windows.Forms.ComboBox
+            $cmbVol.Location = New-Object System.Drawing.Point(145, 219)
+            $cmbVol.Size = New-Object System.Drawing.Size(175, 24)
+            $cmbVol.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDown
+            [void]$cmbVol.Items.AddRange(@(
+                "",
+                "10M",
+                "100M",
+                "1000M",
+                "650M - CD",
+                "700M - CD",
+                "4092M - FAT",
+                "4480M - DVD",
+                "8128M - DVD DL",
+                "23040M - BD"
+            ))
+            $cmbVol.SelectedIndex = 0
+            $dlg.Controls.Add($cmbVol)
+
+            $grpOpt = New-Object System.Windows.Forms.GroupBox
+            $grpOpt.Location = New-Object System.Drawing.Point(340, 14)
+            $grpOpt.Size = New-Object System.Drawing.Size(278, 118)
+            $grpOpt.Text = $optGroupText
+            $dlg.Controls.Add($grpOpt)
+
+            $chkSfx = New-Object System.Windows.Forms.CheckBox
+            $chkSfx.Location = New-Object System.Drawing.Point(14, 24)
+            $chkSfx.Size = New-Object System.Drawing.Size(240, 22)
+            $chkSfx.Text = $sfxOptText
+            $chkSfx.Checked = $false
+            $grpOpt.Controls.Add($chkSfx)
+
+            $chkShare = New-Object System.Windows.Forms.CheckBox
+            $chkShare.Location = New-Object System.Drawing.Point(14, 52)
+            $chkShare.Size = New-Object System.Drawing.Size(240, 22)
+            $chkShare.Text = $shareOptText
+            $chkShare.Checked = $false
+            $grpOpt.Controls.Add($chkShare)
+
+            $chkDelSrc = New-Object System.Windows.Forms.CheckBox
+            $chkDelSrc.Location = New-Object System.Drawing.Point(14, 80)
+            $chkDelSrc.Size = New-Object System.Drawing.Size(240, 22)
+            $chkDelSrc.Text = $delSrcOptText
+            $chkDelSrc.Checked = $false
+            $grpOpt.Controls.Add($chkDelSrc)
+
+            $grpEnc = New-Object System.Windows.Forms.GroupBox
+            $grpEnc.Location = New-Object System.Drawing.Point(340, 140)
+            $grpEnc.Size = New-Object System.Drawing.Size(278, 228)
+            $grpEnc.Text = $encGroupText
+            $dlg.Controls.Add($grpEnc)
+
+            $lblP1 = New-Object System.Windows.Forms.Label
+            $lblP1.Location = New-Object System.Drawing.Point(14, 20)
+            $lblP1.Size = New-Object System.Drawing.Size(120, 18)
+            $lblP1.Text = $pwd1LabelText
+            $grpEnc.Controls.Add($lblP1)
+
+            $txtP1 = New-Object System.Windows.Forms.TextBox
+            $txtP1.Location = New-Object System.Drawing.Point(14, 40)
+            $txtP1.Size = New-Object System.Drawing.Size(246, 23)
+            $txtP1.Text = $DefaultPassword
+            $txtP1.UseSystemPasswordChar = $true
+            $grpEnc.Controls.Add($txtP1)
+
+            $lblP2 = New-Object System.Windows.Forms.Label
+            $lblP2.Location = New-Object System.Drawing.Point(14, 68)
+            $lblP2.Size = New-Object System.Drawing.Size(120, 18)
+            $lblP2.Text = $pwd2LabelText
+            $grpEnc.Controls.Add($lblP2)
+
+            $txtP2 = New-Object System.Windows.Forms.TextBox
+            $txtP2.Location = New-Object System.Drawing.Point(14, 88)
+            $txtP2.Size = New-Object System.Drawing.Size(246, 23)
+            $txtP2.Text = $DefaultPassword
+            $txtP2.UseSystemPasswordChar = $true
+            $grpEnc.Controls.Add($txtP2)
+
+            $chkShowPwd = New-Object System.Windows.Forms.CheckBox
+            $chkShowPwd.Location = New-Object System.Drawing.Point(14, 118)
+            $chkShowPwd.Size = New-Object System.Drawing.Size(150, 20)
+            $chkShowPwd.Text = $showPwdText
+            $chkShowPwd.Add_CheckedChanged({
+                $hide = (-not $chkShowPwd.Checked)
+                $txtP1.UseSystemPasswordChar = $hide
+                $txtP2.UseSystemPasswordChar = $hide
+            })
+            $grpEnc.Controls.Add($chkShowPwd)
+
+            $lblAlg = New-Object System.Windows.Forms.Label
+            $lblAlg.Location = New-Object System.Drawing.Point(14, 146)
+            $lblAlg.Size = New-Object System.Drawing.Size(95, 22)
+            $lblAlg.Text = $encAlgLabelText
+            $grpEnc.Controls.Add($lblAlg)
+
+            $cmbAlg = New-Object System.Windows.Forms.ComboBox
+            $cmbAlg.Location = New-Object System.Drawing.Point(114, 143)
+            $cmbAlg.Size = New-Object System.Drawing.Size(146, 24)
+            $cmbAlg.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+            [void]$cmbAlg.Items.AddRange(@("AES-256", "ZipCrypto"))
+            $cmbAlg.SelectedItem = "AES-256"
+            $grpEnc.Controls.Add($cmbAlg)
+
+            $chkEncHeader = New-Object System.Windows.Forms.CheckBox
+            $chkEncHeader.Location = New-Object System.Drawing.Point(14, 182)
+            $chkEncHeader.Size = New-Object System.Drawing.Size(180, 22)
+            $chkEncHeader.Text = $encHeaderText
+            $chkEncHeader.Checked = $false
+            $grpEnc.Controls.Add($chkEncHeader)
+
+            $updateMethodAndMem = {
+                $curFmt = [string]$cmbFmt.SelectedItem
+                $prevMethod = [string]$cmbMethod.SelectedItem
+                $cmbMethod.Items.Clear()
+                if ($curFmt -eq "7z") {
+                    [void]$cmbMethod.Items.AddRange(@("* LZMA2", "LZMA", "PPMd", "BZip2"))
+                } elseif ($curFmt -eq "zip") {
+                    [void]$cmbMethod.Items.AddRange(@("* Deflate", "LZMA", "PPMd", "BZip2"))
+                } else {
+                    [void]$cmbMethod.Items.Add("*")
+                }
+                if ($cmbMethod.Items.Contains($prevMethod)) {
+                    $cmbMethod.SelectedItem = $prevMethod
+                } else {
+                    $cmbMethod.SelectedIndex = 0
+                }
+
+                $is7z = ($curFmt -eq "7z")
+                $isZip = ($curFmt -eq "zip")
+                $canEncrypt = ($is7z -or $isZip)
+                $chkSfx.Enabled = ($is7z -and (-not [string]::IsNullOrEmpty($sfxModule)))
+                if (-not $chkSfx.Enabled) { $chkSfx.Checked = $false }
+                $grpEnc.Enabled = $canEncrypt
+                if (-not $canEncrypt) {
+                    $txtP1.Text = ""
+                    $txtP2.Text = ""
+                    $chkEncHeader.Checked = $false
+                }
+                $cmbAlg.Enabled = $isZip
+                $chkEncHeader.Enabled = $is7z
+                $lblLvl.Enabled = -not ($curFmt -eq "tar")
+                $cmbLvl.Enabled = -not ($curFmt -eq "tar")
+                $lblMethod.Enabled = -not ($curFmt -eq "tar")
+                $cmbMethod.Enabled = -not ($curFmt -eq "tar")
+                $lblThreads.Enabled = -not ($curFmt -eq "tar")
+                $cmbThreads.Enabled = -not ($curFmt -eq "tar")
+                $lblMemUse.Enabled = $is7z
+                $cmbMemUse.Enabled = $is7z
+                $lblMemInfo.Enabled = $is7z
+
+                $pct = 80
+                if ([string]$cmbMemUse.SelectedItem -match '([0-9]+)%') {
+                    $pct = [int]$matches[1]
+                }
+                $estMB = Get-7zMemoryLimitMB -MemoryStats $memStats -Percent $pct
+                $lblMemInfo.Text = "$estMB MB / $($memStats.FreeMB) MB / $($memStats.TotalMB) MB"
+            }
+
+            $cmbFmt.Add_SelectedIndexChanged($updateMethodAndMem)
+            $cmbMemUse.Add_SelectedIndexChanged($updateMethodAndMem)
+            & $updateMethodAndMem
+
+            $btnOk = New-Object System.Windows.Forms.Button
+            $btnOk.Location = New-Object System.Drawing.Point(432, 382)
+            $btnOk.Size = New-Object System.Drawing.Size(88, 32)
+            $btnOk.Text = $okBtnText
+            $btnOk.Add_Click({
+                if ($txtP1.Text -ne $txtP2.Text) {
+                    Show-TopMessage -Message $pwdMismatchMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
+                    $txtP2.Focus()
+                    $txtP2.SelectAll()
+                    return
+                }
+                $dlg.DialogResult = [System.Windows.Forms.DialogResult]::OK
+                $dlg.Close()
+            })
+            $dlg.Controls.Add($btnOk)
+
+            $btnCancel = New-Object System.Windows.Forms.Button
+            $btnCancel.Location = New-Object System.Drawing.Point(530, 382)
+            $btnCancel.Size = New-Object System.Drawing.Size(88, 32)
+            $btnCancel.Text = $cancelBtnText
+            $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+            $dlg.Controls.Add($btnCancel)
+
+            $dlg.AcceptButton = $btnOk
+            $dlg.CancelButton = $btnCancel
+
+            $dlg.Add_Shown({
+                $dlg.Activate()
+                $cmbFmt.Focus()
+            })
+
+            $dr = $dlg.ShowDialog()
+            if ($dr -ne [System.Windows.Forms.DialogResult]::OK) {
+                return $null
+            }
+
+            $p1 = $txtP1.Text
+            $fmtVal = [string]$cmbFmt.SelectedItem
+            $lvlVal = [string]$cmbLvl.SelectedItem
+            $methodRaw = ([string]$cmbMethod.SelectedItem).TrimStart('*').Trim()
+            $threadSelection = [string]$cmbThreads.SelectedItem
+            $threadsRaw = if ($threadSelection.TrimStart().StartsWith('*')) { '' } else { $threadSelection.Trim() }
+            $memPct = 80
+            if ([string]$cmbMemUse.SelectedItem -match '([0-9]+)%') {
+                $memPct = [int]$matches[1]
+            }
+            $volVal = [string]$cmbVol.Text
+            $algVal = [string]$cmbAlg.SelectedItem
+            $encHdr = [bool]$chkEncHeader.Checked
+            $createSfx = [bool]$chkSfx.Checked
+            $shareFiles = [bool]$chkShare.Checked
+            $deleteSource = [bool]$chkDelSrc.Checked
+
+            $mxLevel = 5
+            if ($lvlVal -match '^([0-9])') {
+                $mxLevel = [int]$matches[1]
+            }
+            $memLimitMB = Get-7zMemoryLimitMB -MemoryStats $memStats -Percent $memPct
+
+            return @{
+                Format        = $fmtVal
+                Level         = $mxLevel
+                Method        = $methodRaw
+                Threads       = $threadsRaw
+                MemLimitMB    = $memLimitMB
+                VolumeArg     = (Convert-VolumeTo7zArg -VolInput $volVal)
+                CreateSfx     = ($createSfx -and ($fmtVal -eq "7z") -and (-not [string]::IsNullOrEmpty($sfxModule)))
+                SfxModule     = $sfxModule
+                ShareFiles    = $shareFiles
+                DeleteSource  = $deleteSource
+                Password      = $p1
+                UsePassword   = (-not [string]::IsNullOrEmpty($p1))
+                Algorithm     = $algVal
+                EncryptHeader = $encHdr
+            }
+        } finally {
+            $dlg.Dispose()
+        }
+    }
+
+    function Remove-PermanentDir {
+        param([string]$TargetPath)
+        if (-not [string]::IsNullOrEmpty($TargetPath) -and (Test-Path -LiteralPath $TargetPath)) {
+            Get-ChildItem -LiteralPath $TargetPath -Force -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+                try { $_.Attributes = 'Normal' } catch {}
+            }
+            try { (Get-Item -LiteralPath $TargetPath -Force).Attributes = 'Normal' } catch {}
+            Remove-Item -LiteralPath $TargetPath -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    function Remove-PermanentTarget {
+        param([string]$TargetPath)
+        if (-not [string]::IsNullOrEmpty($TargetPath) -and (Test-Path -LiteralPath $TargetPath)) {
+            if (Test-Path -LiteralPath $TargetPath -PathType Container) {
+                Remove-PermanentDir -TargetPath $TargetPath
+            } else {
+                try { (Get-Item -LiteralPath $TargetPath -Force).Attributes = 'Normal' } catch {}
+                Remove-Item -LiteralPath $TargetPath -Force -ErrorAction SilentlyContinue
+            }
+        }
+        return (-not (Test-Path -LiteralPath $TargetPath))
+    }
+
+    function Get-OutputExtension {
+        param([hashtable]$Opts)
+        if ($Opts.CreateSfx -and ($Opts.Format -eq "7z")) {
+            return "exe"
+        }
+        return $Opts.Format
+    }
+
+    function Remove-ArchiveAndVolumes {
+        param(
+            [string]$OutDir,
+            [string]$BaseName,
+            [string]$ExtName
+        )
+        $singlePath = Join-Path $OutDir "$BaseName.$ExtName"
+        if (Test-Path -LiteralPath $singlePath -PathType Leaf) {
+            Remove-Item -LiteralPath $singlePath -Force -ErrorAction SilentlyContinue
+        }
+        $volumePattern = '^' + [regex]::Escape("$BaseName.$ExtName.") + '[0-9]{3,}$'
+        try {
+            foreach ($fp in [System.IO.Directory]::EnumerateFiles($OutDir)) {
+                if ([System.IO.Path]::GetFileName($fp) -match $volumePattern) {
+                    Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue
+                }
+            }
+        } catch {}
+    }
+
+    function Test-ArchiveOrVolumesExist {
+        param(
+            [string]$OutDir,
+            [string]$BaseName,
+            [string]$ExtName
+        )
+        $singlePath = Join-Path $OutDir "$BaseName.$ExtName"
+        if (Test-Path -LiteralPath $singlePath) { return $true }
+
+        $volumePattern = '^' + [regex]::Escape("$BaseName.$ExtName.") + '[0-9]{3,}$'
+        try {
+            foreach ($fp in [System.IO.Directory]::EnumerateFiles($OutDir)) {
+                if ([System.IO.Path]::GetFileName($fp) -match $volumePattern) { return $true }
+            }
+        } catch {}
+        return $false
+    }
+
+    function Build-7zCompressArgs {
+        param(
+            [hashtable]$Opts,
+            [string]$OutArchivePath,
+            [string[]]$InputPaths,
+            [bool]$ExcludeSysFiles = $false,
+            [string]$ListFilePath = ""
+        )
+        $argsList = New-Object System.Collections.Generic.List[string]
+        $argsList.Add("a")
+        $argsList.Add("-bsp1")
+        $argsList.Add("-sccWIN")
+        $argsList.Add("-t" + $Opts.Format)
+        if ($Opts.Format -ne "tar") {
+            $argsList.Add("-mx=" + $Opts.Level)
+        }
+
+        if (-not [string]::IsNullOrEmpty($Opts.Method) -and ($Opts.Format -in @("7z", "zip"))) {
+            $mVal = $Opts.Method.ToUpperInvariant()
+            $mPrefix = if ($Opts.Format -eq "zip") { "-mm=" } else { "-m0=" }
+            if ($mVal -eq "LZMA2") { $argsList.Add($mPrefix + "LZMA2") }
+            elseif ($mVal -eq "LZMA") { $argsList.Add($mPrefix + "LZMA") }
+            elseif ($mVal -eq "PPMD") { $argsList.Add($mPrefix + "PPMd") }
+            elseif ($mVal -eq "BZIP2") { $argsList.Add($mPrefix + "BZip2") }
+            elseif ($mVal -eq "DEFLATE") { $argsList.Add($mPrefix + "Deflate") }
+        }
+
+        if (-not [string]::IsNullOrEmpty($Opts.Threads) -and ($Opts.Format -in @("7z", "zip"))) {
+            $argsList.Add("-mmt=" + $Opts.Threads)
+        }
+
+        if (($Opts.MemLimitMB -gt 0) -and ($Opts.Format -eq "7z") -and ($z7MajorVersion -ge 23)) {
+            $argsList.Add("-mmemuse=" + $Opts.MemLimitMB + "m")
+        }
+
+        if (-not [string]::IsNullOrEmpty($Opts.VolumeArg)) {
+            $argsList.Add($Opts.VolumeArg)
+        }
+
+        if ($Opts.CreateSfx -and ($Opts.Format -eq "7z") -and (-not [string]::IsNullOrEmpty($Opts.SfxModule))) {
+            $argsList.Add("-sfx" + $Opts.SfxModule)
+        }
+
+        if ($Opts.ShareFiles) {
+            $argsList.Add("-ssw")
+        }
+
+        if ($Opts.UsePassword -and ($Opts.Format -in @("zip", "7z"))) {
+            $argsList.Add("-p" + $Opts.Password)
+            if ($Opts.Format -eq "zip") {
+                if ($Opts.Algorithm -eq "AES-256") {
+                    $argsList.Add("-mem=AES256")
+                } else {
+                    $argsList.Add("-mem=ZipCrypto")
+                }
+            } elseif (($Opts.Format -eq "7z") -and $Opts.EncryptHeader) {
+                $argsList.Add("-mhe=on")
+            }
+        }
+
+        $argsList.Add($OutArchivePath)
+        if (-not [string]::IsNullOrWhiteSpace($ListFilePath)) {
+            $argsList.Add("-scsUTF-8")
+            $argsList.Add("@" + $ListFilePath)
         } else {
+            foreach ($p in $InputPaths) {
+                $argsList.Add($p)
+            }
+        }
+
+        if ($ExcludeSysFiles) {
+            $argsList.Add("-xr!Thumbs.db")
+            $argsList.Add("-xr!desktop.ini")
+            $argsList.Add("-xr!.DS_Store")
+        }
+
+        return $argsList.ToArray()
+    }
+
+    $results = New-Object System.Collections.Generic.List[string]
+    $script:showFinalSummary = $true
+    $idx = 0
+
+    $form = New-Object System.Windows.Forms.Form
+    try {
+        $form.Text = $titleText
+        $form.Size = New-Object System.Drawing.Size(408, 140)
+        $form.StartPosition = "CenterScreen"
+        $form.TopMost = $true
+        $form.FormBorderStyle = "FixedDialog"
+        $form.MaximizeBox = $false
+        $form.MinimizeBox = $false
+        $form.Font = $script:uiFont
+
+        $btnZip = New-Object System.Windows.Forms.Button
+        $btnZip.Location = New-Object System.Drawing.Point(25, 35)
+        $btnZip.Size = New-Object System.Drawing.Size(100, 40)
+        $btnZip.Text = $zipText
+        $btnZip.Add_Click({ $form.Tag = "Zip"; $form.Close() })
+        $form.Controls.Add($btnZip)
+
+        $btnUnzip = New-Object System.Windows.Forms.Button
+        $btnUnzip.Location = New-Object System.Drawing.Point(143, 35)
+        $btnUnzip.Size = New-Object System.Drawing.Size(100, 40)
+        $btnUnzip.Text = $unzipText
+        $btnUnzip.Add_Click({ $form.Tag = "MergeUnzip"; $form.Close() })
+        $form.Controls.Add($btnUnzip)
+
+        $btnOpenMain = New-Object System.Windows.Forms.Button
+        $btnOpenMain.Location = New-Object System.Drawing.Point(261, 35)
+        $btnOpenMain.Size = New-Object System.Drawing.Size(105, 40)
+        $btnOpenMain.Text = $openMainText
+        $btnOpenMain.Add_Click({ $form.Tag = "OpenMain"; $form.Close() })
+        $form.Controls.Add($btnOpenMain)
+
+        $form.Add_Shown({ $form.Activate() })
+        [void]$form.ShowDialog()
+        $Mode = $form.Tag
+    } finally {
+        $form.Dispose()
+    }
+
+    if ([string]::IsNullOrEmpty($Mode)) {
+        Exit-Clean 0
+    }
+    if ($Mode -eq "OpenMain") {
+        Open-7zMainProgram
+        Exit-Clean 0
+    }
+
+    $ZipMode = $null
+    if ($Mode -eq "Zip") {
+        $subForm = New-Object System.Windows.Forms.Form
+        try {
+            $subForm.Text = $zipModeTitle
+            $subForm.Size = New-Object System.Drawing.Size(320, 140)
+            $subForm.StartPosition = "CenterScreen"
+            $subForm.TopMost = $true
+            $subForm.FormBorderStyle = "FixedDialog"
+            $subForm.MaximizeBox = $false
+            $subForm.MinimizeBox = $false
+            $subForm.Font = $script:uiFont
+
+            $btnSep = New-Object System.Windows.Forms.Button
+            $btnSep.Location = New-Object System.Drawing.Point(30, 35)
+            $btnSep.Size = New-Object System.Drawing.Size(115, 40)
+            $btnSep.Text = $sepZipText
+            $btnSep.Add_Click({ $subForm.Tag = "Separate"; $subForm.Close() })
+            $subForm.Controls.Add($btnSep)
+
+            $btnOne = New-Object System.Windows.Forms.Button
+            $btnOne.Location = New-Object System.Drawing.Point(165, 35)
+            $btnOne.Size = New-Object System.Drawing.Size(115, 40)
+            $btnOne.Text = $oneZipText
+            $btnOne.Add_Click({ $subForm.Tag = "Single"; $subForm.Close() })
+            $subForm.Controls.Add($btnOne)
+
+            [void]$subForm.ShowDialog()
+            $ZipMode = $subForm.Tag
+        } finally {
+            $subForm.Dispose()
+        }
+        if ([string]::IsNullOrEmpty($ZipMode)) {
+            Exit-Clean 0
+        }
+    }
+
+    $firstPath = $files[0].FullName.TrimEnd('\')
+    $outDir = Get-SafeParentDir -Path $firstPath
+
+    $zipOpts = $null
+    $archiveBase = $null
+    $outZip = $null
+
+    if ($Mode -eq "Zip") {
+        $zipOpts = Show-ArchiveSettingsDialog -DefaultPassword ""
+        if ($null -eq $zipOpts) {
+            Exit-Clean 0
+        }
+        $extName = Get-OutputExtension -Opts $zipOpts
+
+        if ($ZipMode -eq "Single") {
+            while ($true) {
+                $defVal = if ([string]::IsNullOrEmpty($archiveBase)) { $defaultArchiveName } else { $archiveBase }
+                $inputName = Show-TopInputBox -Prompt $zipNamePrompt -Title $oneZipText -DefaultValue $defVal
+                if ($null -eq $inputName) {
+                    Show-TopMessage -Message $cancelMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Information)
+                    Exit-Clean 0
+                }
+                $inputName = $inputName.Trim()
+                if ([string]::IsNullOrEmpty($inputName)) {
+                    $inputName = $defaultArchiveName
+                }
+                if (-not (Test-ValidFileName -Name $inputName)) {
+                    Show-TopMessage -Message $invalidNameMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
+                    $archiveBase = $defaultArchiveName
+                    continue
+                }
+                $archiveBase = $inputName
+                if (Test-ArchiveOrVolumesExist -OutDir $outDir -BaseName $archiveBase -ExtName $extName) {
+                    Show-TopMessage -Message ($archiveBase + "." + $extName + "`r`n$dupNameMsg") -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
+                    $archiveBase = $archiveBase + "_1"
+                    continue
+                }
+                $outZip = Join-Path $outDir ($archiveBase + "." + $extName)
+                break
+            }
+        }
+    }
+
+    $script:isPaused = $false
+    $script:isStopped = $false
+    $script:allowCloseProgForm = $false
+    $script:lastStatusPump = [DateTime]::MinValue
+
+    $progRowSpacer = New-Object System.Windows.Forms.ImageList
+    $progRowSpacer.ImageSize = New-Object System.Drawing.Size(1, 26)
+
+    $progForm = New-Object System.Windows.Forms.Form
+    $progForm.Text = $progTitle
+    $progForm.Size = New-Object System.Drawing.Size(840, 500)
+    $progForm.MinimumSize = New-Object System.Drawing.Size(700, 400)
+    $progForm.StartPosition = "CenterScreen"
+    $progForm.TopMost = $true
+    $progForm.FormBorderStyle = "Sizable"
+    $progForm.MaximizeBox = $true
+    $progForm.MinimizeBox = $true
+    $progForm.Font = $script:uiFont
+    $progForm.Add_FormClosing({
+        param($sender, $e)
+        if (-not $script:allowCloseProgForm) {
+            $e.Cancel = $true
+            $script:isStopped = $true
+            $script:isPaused = $false
+        }
+    })
+
+    $listView = New-Object System.Windows.Forms.ListView
+    $listView.Location = New-Object System.Drawing.Point(14, 14)
+    $listView.Size = New-Object System.Drawing.Size(796, 300)
+    $listView.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+    $listView.View = [System.Windows.Forms.View]::Details
+    $listView.FullRowSelect = $true
+    $listView.GridLines = $true
+    $listView.HideSelection = $false
+    $listView.Font = $script:uiFont
+    $listView.SmallImageList = $progRowSpacer
+    [void]$listView.Columns.Add($colIdxText, 55)
+    [void]$listView.Columns.Add($colNameText, 300)
+    [void]$listView.Columns.Add($colStatusText, 415)
+    $progForm.Controls.Add($listView)
+
+    $progForm.Add_Resize({
+        $avail = $listView.ClientSize.Width - $listView.Columns[0].Width - $listView.Columns[1].Width - 6
+        if ($avail -ge 180) {
+            $listView.Columns[2].Width = $avail
+        }
+    })
+
+    $script:progressElapsedLabel = New-Object System.Windows.Forms.Label
+    $script:progressElapsedLabel.Location = New-Object System.Drawing.Point(16, 324)
+    $script:progressElapsedLabel.Size = New-Object System.Drawing.Size(260, 22)
+    $script:progressElapsedLabel.Anchor = ([System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left)
+    $script:progressElapsedLabel.Text = '已用时间：00:00:00'
+    $progForm.Controls.Add($script:progressElapsedLabel)
+
+    $script:progressPercentLabel = New-Object System.Windows.Forms.Label
+    $script:progressPercentLabel.Location = New-Object System.Drawing.Point(540, 324)
+    $script:progressPercentLabel.Size = New-Object System.Drawing.Size(270, 22)
+    $script:progressPercentLabel.Anchor = ([System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Right)
+    $script:progressPercentLabel.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+    $script:progressPercentLabel.Text = '任务进度：等待启动'
+    $progForm.Controls.Add($script:progressPercentLabel)
+
+    $script:progressCurrentLabel = New-Object System.Windows.Forms.Label
+    $script:progressCurrentLabel.Location = New-Object System.Drawing.Point(16, 350)
+    $script:progressCurrentLabel.Size = New-Object System.Drawing.Size(794, 22)
+    $script:progressCurrentLabel.Anchor = ([System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+    $script:progressCurrentLabel.AutoEllipsis = $true
+    $script:progressCurrentLabel.Text = '当前处理：等待启动'
+    $progForm.Controls.Add($script:progressCurrentLabel)
+
+    $script:progressBar = New-Object System.Windows.Forms.ProgressBar
+    $script:progressBar.Location = New-Object System.Drawing.Point(16, 378)
+    $script:progressBar.Size = New-Object System.Drawing.Size(794, 18)
+    $script:progressBar.Anchor = ([System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+    $script:progressBar.Minimum = 0
+    $script:progressBar.Maximum = 100
+    $script:progressBar.Style = [System.Windows.Forms.ProgressBarStyle]::Continuous
+    $progForm.Controls.Add($script:progressBar)
+
+    $btnPause = New-Object System.Windows.Forms.Button
+    $btnPause.Location = New-Object System.Drawing.Point(598, 410)
+    $btnPause.Size = New-Object System.Drawing.Size(96, 34)
+    $btnPause.Anchor = ([System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Right)
+    $btnPause.Text = $pauseBtnText
+    $progForm.Controls.Add($btnPause)
+
+    $btnStop = New-Object System.Windows.Forms.Button
+    $btnStop.Location = New-Object System.Drawing.Point(704, 410)
+    $btnStop.Size = New-Object System.Drawing.Size(106, 34)
+    $btnStop.Anchor = ([System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Right)
+    $btnStop.Text = $stopBtnText
+    $progForm.Controls.Add($btnStop)
+
+    $btnPause.Add_Click({
+        if (-not $script:isPaused) {
+            $script:isPaused = $true
+            $btnPause.Text = $resumeBtnText
+        } else {
+            $script:isPaused = $false
+            $btnPause.Text = $pauseBtnText
+        }
+    })
+
+    $btnStop.Add_Click({
+        $script:isStopped = $true
+        $script:isPaused = $false
+        $btnPause.Enabled = $false
+        $btnStop.Enabled = $false
+    })
+
+    $progAltBg = [System.Drawing.Color]::FromArgb(248, 250, 252)
+    $progOkColor = [System.Drawing.Color]::FromArgb(21, 128, 61)
+    $progErrColor = [System.Drawing.Color]::FromArgb(185, 28, 28)
+    $progSkipColor = [System.Drawing.Color]::FromArgb(180, 83, 9)
+    $progCancelColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
+
+    $rowMap = @{}
+    $rowCounter = 0
+    $listView.BeginUpdate()
+    try {
+        foreach ($f in $files) {
+            $rowCounter++
+            $fName = Split-Path -Leaf ($f.FullName.TrimEnd('\'))
+            if ([string]::IsNullOrEmpty($fName)) { $fName = $f.FullName }
+            $lvi = New-Object System.Windows.Forms.ListViewItem("$rowCounter")
+            $lvi.UseItemStyleForSubItems = $false
+            if ((($rowCounter - 1) % 2) -eq 1) {
+                $lvi.BackColor = $progAltBg
+            }
+            $nameSub = $lvi.SubItems.Add($fName)
+            $statusSub = $lvi.SubItems.Add($waitStatusText)
+            if ((($rowCounter - 1) % 2) -eq 1) {
+                $nameSub.BackColor = $progAltBg
+                $statusSub.BackColor = $progAltBg
+            }
+            [void]$listView.Items.Add($lvi)
+            $rowMap[$rowCounter] = $lvi
+        }
+    } finally {
+        $listView.EndUpdate()
+    }
+
+    function Set-ProgressStatus {
+        param(
+            [int]$RowIndex,
+            [string]$StatusText
+        )
+        if ($rowMap.ContainsKey($RowIndex)) {
+            $targetRow = $rowMap[$RowIndex]
+            $statusSub = $targetRow.SubItems[2]
+            $statusSub.Text = $StatusText
+            $statusSub.ForeColor = Get-ResultStatusColor -StatusText $StatusText -DefaultColor ([System.Drawing.SystemColors]::WindowText)
+            $targetRow.EnsureVisible()
+        }
+        if (([DateTime]::Now - $script:lastStatusPump).TotalMilliseconds -ge 80) {
+            $script:lastStatusPump = [DateTime]::Now
+            [System.Windows.Forms.Application]::DoEvents()
+        }
+    }
+
+    function Wait-IfPausedOrStopped {
+        param([int]$ActiveRow = 0)
+        $prevStatus = $null
+        $prevColor = [System.Drawing.SystemColors]::WindowText
+        if (($ActiveRow -gt 0) -and $rowMap.ContainsKey($ActiveRow)) {
+            $prevStatus = $rowMap[$ActiveRow].SubItems[2].Text
+            $prevColor = $rowMap[$ActiveRow].SubItems[2].ForeColor
+        }
+        while ($script:isPaused -and (-not $script:isStopped)) {
+            if (($ActiveRow -gt 0) -and $rowMap.ContainsKey($ActiveRow) -and ($rowMap[$ActiveRow].SubItems[2].Text -ne $pausedStatusText)) {
+                $rowMap[$ActiveRow].SubItems[2].Text = $pausedStatusText
+                $rowMap[$ActiveRow].SubItems[2].ForeColor = [System.Drawing.SystemColors]::WindowText
+            }
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 120
+        }
+        if ((-not $script:isStopped) -and ($ActiveRow -gt 0) -and $rowMap.ContainsKey($ActiveRow) -and ($null -ne $prevStatus)) {
+            if ($rowMap[$ActiveRow].SubItems[2].Text -eq $pausedStatusText) {
+                $rowMap[$ActiveRow].SubItems[2].Text = $prevStatus
+                $rowMap[$ActiveRow].SubItems[2].ForeColor = $prevColor
+                [System.Windows.Forms.Application]::DoEvents()
+            }
+        }
+        return (-not $script:isStopped)
+    }
+
+    function Mark-RemainingAsStopped {
+        param([int]$StartIndex)
+        for ($k = $StartIndex; $k -le $files.Count; $k++) {
+            $kName = Split-Path -Leaf ($files[$k - 1].FullName.TrimEnd('\'))
+            if ([string]::IsNullOrEmpty($kName)) { $kName = $files[$k - 1].FullName }
+            $msg = "$cancelMark $reasonStopped"
+            Set-ProgressStatus -RowIndex $k -StatusText $msg
+            Add-ResultRecord -TargetList $results -IndexText "$k" -FileName $kName -StatusText $msg
+        }
+    }
+
+    function Get-UniqueArchiveBaseName {
+        param(
+            [string]$ItemDir,
+            [string]$InitialBase,
+            [string]$ExtName
+        )
+        for ($n = 1; $n -le 99999; $n++) {
+            $candidate = ($InitialBase + "_" + $n)
+            if (-not (Test-ArchiveOrVolumesExist -OutDir $ItemDir -BaseName $candidate -ExtName $ExtName)) {
+                return $candidate
+            }
+        }
+        throw "无法为同名压缩包生成唯一名称：$InitialBase.$ExtName"
+    }
+
+    function Resolve-UniqueTargetName {
+        param(
+            [int]$RowIndex,
+            [string]$ItemDir,
+            [string]$InitialBase,
+            [string]$ExtName,
+            [string]$DisplayName
+        )
+        $targetBase = $InitialBase
+        while ($true) {
+            if (-not (Test-ArchiveOrVolumesExist -OutDir $ItemDir -BaseName $targetBase -ExtName $ExtName)) {
+                return $targetBase
+            }
+            if (-not (Wait-IfPausedOrStopped -ActiveRow $RowIndex)) {
+                return $null
+            }
+            if ($script:zipAutoSuffixForAll) {
+                return (Get-UniqueArchiveBaseName -ItemDir $ItemDir -InitialBase $targetBase -ExtName $ExtName)
+            }
+            Set-ProgressStatus -RowIndex $RowIndex -StatusText $waitNameStatusText
+            $suggestedBase = Get-UniqueArchiveBaseName -ItemDir $ItemDir -InitialBase $targetBase -ExtName $ExtName
+            $dupPrompt = "目标目录中已存在同名压缩包：$targetBase.$ExtName`r`n`r`n请输入新名称（不含后缀），留空或取消将跳过当前项目："
+            $dupRes = Show-ZipDuplicateDialog -Prompt $dupPrompt -Title "压缩文件同名保护" -DefaultValue $suggestedBase -DefaultApplyAll $false
+            if ($dupRes.Cancelled -or [string]::IsNullOrWhiteSpace($dupRes.Value)) {
+                return $null
+            }
+            $candidate = $dupRes.Value.Trim()
+            if (-not (Test-ValidFileName -Name $candidate)) {
+                Show-TopMessage -Message $invalidNameMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
+                continue
+            }
+            if (Test-ArchiveOrVolumesExist -OutDir $ItemDir -BaseName $candidate -ExtName $ExtName) {
+                Show-TopMessage -Message ($candidate + "." + $extName + "`r`n$dupNameMsg") -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
+                $targetBase = $candidate
+                continue
+            }
+            if ($dupRes.ApplyAll) {
+                $script:zipAutoSuffixForAll = $true
+            }
+            return $candidate
+        }
+    }
+
+    function Get-UniqueExtractTargetPath {
+        param([string]$TargetPath, [bool]$IsDirectory)
+        $parent = Split-Path -Parent $TargetPath
+        $leaf = Split-Path -Leaf $TargetPath
+        if ($IsDirectory) {
+            $base = $leaf
+            $ext = ''
+        } else {
+            $ext = [System.IO.Path]::GetExtension($leaf)
+            $base = [System.IO.Path]::GetFileNameWithoutExtension($leaf)
+        }
+        for ($n = 1; $n -le 99999; $n++) {
+            $newLeaf = if ($IsDirectory) { "$base ($n)" } else { "$base ($n)$ext" }
+            $candidate = Join-Path $parent $newLeaf
+            if (-not (Test-Path -LiteralPath $candidate)) { return $candidate }
+        }
+        throw "无法为同名项目生成唯一名称：$TargetPath"
+    }
+
+    function Show-ExtractConflictChoice {
+        param([string]$PromptText)
+        $form = New-Object System.Windows.Forms.Form
+        try {
+            $form.Text = '解压文件冲突保护'
+            $form.Size = New-Object System.Drawing.Size(600, 400)
+            $form.StartPosition = 'CenterScreen'
+            $form.FormBorderStyle = 'FixedDialog'
+            $form.MaximizeBox = $false; $form.MinimizeBox = $false
+            $form.TopMost = $true
+            $form.Font = $script:uiFont
+
+            $txtPrompt = New-Object System.Windows.Forms.TextBox
+            $txtPrompt.Location = New-Object System.Drawing.Point(18, 16)
+            $txtPrompt.Size = New-Object System.Drawing.Size(548, 244)
+            $txtPrompt.Multiline = $true
+            $txtPrompt.ReadOnly = $true
+            $txtPrompt.ScrollBars = [System.Windows.Forms.ScrollBars]::Vertical
+            $txtPrompt.BorderStyle = [System.Windows.Forms.BorderStyle]::None
+            $txtPrompt.BackColor = $form.BackColor
+            $txtPrompt.TabStop = $false
+            $txtPrompt.Text = $PromptText
+
+            $check = New-Object System.Windows.Forms.CheckBox
+            $check.Location = New-Object System.Drawing.Point(18, 270)
+            $check.Size = New-Object System.Drawing.Size(548, 24)
+            $check.Text = '应用至后续全部文件（本次批量解压任务）'
+            $check.Checked = $false
+
+            $btnRename = New-Object System.Windows.Forms.Button
+            $btnRename.Text = '自动添加后缀'; $btnRename.Location = New-Object System.Drawing.Point(18, 308); $btnRename.Size = New-Object System.Drawing.Size(150, 34)
+            $btnSkip = New-Object System.Windows.Forms.Button
+            $btnSkip.Text = '跳过冲突'; $btnSkip.Location = New-Object System.Drawing.Point(182, 308); $btnSkip.Size = New-Object System.Drawing.Size(120, 34)
+            $btnCancel = New-Object System.Windows.Forms.Button
+            $btnCancel.Text = '取消当前压缩包'; $btnCancel.Location = New-Object System.Drawing.Point(316, 308); $btnCancel.Size = New-Object System.Drawing.Size(155, 34)
+            $script:extractConflictDialogResult = 'Cancel'
+            $btnRename.Add_Click({ $script:extractConflictDialogResult = 'Rename'; $form.DialogResult = [System.Windows.Forms.DialogResult]::OK; $form.Close() })
+            $btnSkip.Add_Click({ $script:extractConflictDialogResult = 'Skip'; $form.DialogResult = [System.Windows.Forms.DialogResult]::OK; $form.Close() })
+            $btnCancel.Add_Click({ $script:extractConflictDialogResult = 'Cancel'; $form.Close() })
+            $form.Controls.AddRange(@($txtPrompt,$check,$btnRename,$btnSkip,$btnCancel))
+            $form.Add_Shown({
+                $form.Activate()
+                $btnRename.Focus()
+            })
+            [void]$form.ShowDialog()
+            return @{ Mode = $script:extractConflictDialogResult; ApplyToAll = [bool]$check.Checked }
+        } finally {
+            $form.Dispose()
+        }
+    }
+
+    function Move-StageToMergeDir {
+        param(
+            [string]$StageDir,
+            [string]$MergeDir
+        )
+        $stageNorm = [System.IO.Path]::GetFullPath($StageDir).TrimEnd('\')
+        $mergeNorm = [System.IO.Path]::GetFullPath($MergeDir)
+        if (-not (Test-Path -LiteralPath $stageNorm -PathType Container)) {
+            throw "临时解压目录不存在：$stageNorm"
+        }
+        if (-not (Test-Path -LiteralPath $mergeNorm -PathType Container)) {
+            New-Item -ItemType Directory -Path $mergeNorm -Force -ErrorAction Stop | Out-Null
+        }
+
+        $stageItems = @(Get-ChildItem -LiteralPath $stageNorm -Force -Recurse -ErrorAction Stop | Sort-Object { $_.FullName.Length }, FullName)
+        $conflicts = New-Object System.Collections.Generic.List[string]
+        foreach ($stageItem in $stageItems) {
+            $relativePath = $stageItem.FullName.Substring($stageNorm.Length).TrimStart('\')
+            $targetPath = Join-Path $mergeNorm $relativePath
+            $exists = Test-Path -LiteralPath $targetPath
+            if ($exists) {
+                $targetIsDir = Test-Path -LiteralPath $targetPath -PathType Container
+                if ((-not $stageItem.PSIsContainer) -or (-not $targetIsDir)) {
+                    $conflicts.Add($relativePath)
+                }
+            }
+        }
+
+        $collisionMode = 'None'
+        if ($conflicts.Count -gt 0) {
+            $examples = @($conflicts | Select-Object -First 6)
+            $extra = if ($conflicts.Count -gt 6) { "`r`n……另有 $($conflicts.Count - 6) 项" } else { '' }
+            $prompt = "解压目录中发现 $($conflicts.Count) 个同名或类型冲突项目：`r`n`r`n" + ($examples -join "`r`n") + $extra + "`r`n`r`n请选择冲突处理方式。原有文件始终不会被覆盖。"
+            if ($script:extractCollisionModeForAll -in @('Rename','Skip')) {
+                $collisionMode = $script:extractCollisionModeForAll
+            } else {
+                $choiceResult = Show-ExtractConflictChoice -PromptText $prompt
+                if ($choiceResult.ApplyToAll -and ($choiceResult.Mode -in @('Rename','Skip'))) {
+                    $script:extractCollisionModeForAll = $choiceResult.Mode
+                }
+                if ($choiceResult.Mode -eq 'Cancel') {
+                    return @{ Cancelled = $true; Renamed = 0; Skipped = $stageItems.Count }
+                }
+                $collisionMode = $choiceResult.Mode
+            }
+        }
+
+        $pathMap = @{}
+        $extractedFileCount = 0
+        $createdDirCount = 0
+        $renamedCount = 0
+        $skippedCount = 0
+        foreach ($stageItem in $stageItems) {
+            $relativePath = $stageItem.FullName.Substring($stageNorm.Length).TrimStart('\')
+            $relativeParent = Split-Path -Parent $relativePath
+            $parentTarget = $mergeNorm
+            if ((-not [string]::IsNullOrWhiteSpace($relativeParent)) -and $pathMap.ContainsKey($relativeParent)) {
+                $parentTarget = $pathMap[$relativeParent]
+                if ([string]::IsNullOrWhiteSpace($parentTarget)) {
+                    $pathMap[$relativePath] = $null
+                    $skippedCount++
+                    continue
+                }
+            }
+            $targetPath = Join-Path $parentTarget (Split-Path -Leaf $relativePath)
+            $targetExists = Test-Path -LiteralPath $targetPath
+            $targetIsDir = if ($targetExists) { Test-Path -LiteralPath $targetPath -PathType Container } else { $false }
+
+            if ($stageItem.PSIsContainer) {
+                if ($targetExists -and (-not $targetIsDir)) {
+                    if ($collisionMode -eq 'Skip') {
+                        $pathMap[$relativePath] = $null
+                        $skippedCount++
+                        continue
+                    }
+                    if ($collisionMode -eq 'Rename') {
+                        $targetPath = Get-UniqueExtractTargetPath -TargetPath $targetPath -IsDirectory $true
+                        $renamedCount++
+                    }
+                }
+                if (-not (Test-Path -LiteralPath $targetPath -PathType Container)) {
+                    New-Item -ItemType Directory -Path $targetPath -ErrorAction Stop | Out-Null
+                    $createdDirCount++
+                }
+                $pathMap[$relativePath] = $targetPath
+            } else {
+                if ($targetExists) {
+                    if ($collisionMode -eq 'Skip') {
+                        $skippedCount++
+                        continue
+                    }
+                    if ($collisionMode -eq 'Rename') {
+                        $targetPath = Get-UniqueExtractTargetPath -TargetPath $targetPath -IsDirectory $false
+                        $renamedCount++
+                    } else {
+                        throw "检测到未处理的同名文件，已保护原文件：$targetPath"
+                    }
+                }
+                $targetParent = Split-Path -Parent $targetPath
+                if (-not (Test-Path -LiteralPath $targetParent -PathType Container)) {
+                    New-Item -ItemType Directory -Path $targetParent -Force -ErrorAction Stop | Out-Null
+                }
+                [System.IO.File]::Move($stageItem.FullName, $targetPath)
+                $extractedFileCount++
+            }
+        }
+        return @{
+            Cancelled      = $false
+            ExtractedFiles = $extractedFileCount
+            CreatedDirs    = $createdDirCount
+            Renamed        = $renamedCount
+            Skipped        = $skippedCount
+        }
+    }
+
+    $script:extractCollisionModeForAll = $null
+    $script:zipAutoSuffixForAll = $false
+
+    $script:taskClock = [System.Diagnostics.Stopwatch]::StartNew()
+    $progForm.Show()
+    [System.Windows.Forms.Application]::DoEvents()
+
+    try {
+        if ($Mode -eq "MergeUnzip") {
+            if ($files.Count -gt 1) {
+                $mergeDir = Join-Path $outDir "解压合并"
+            } else {
+                $mergeDir = $outDir
+            }
+
+            $batchPwd = $null
+            $applyBatchPwd = $false
+
             foreach ($item in $files) {
                 $idx++
                 if (-not (Wait-IfPausedOrStopped -ActiveRow $idx)) {
@@ -1810,75 +2362,407 @@ try {
                 }
 
                 $fullPath = $item.FullName.TrimEnd('\')
-                $itemDir = Get-SafeParentDir -Path $fullPath
-                $itemName = Split-Path -Leaf $fullPath
+                $pkgName = Split-Path -Leaf $fullPath
                 $isDir = ($item -is [System.IO.DirectoryInfo]) -or (Test-Path -LiteralPath $fullPath -PathType Container)
 
-                if (-not $isDir -and ($itemName -in @("Thumbs.db", "desktop.ini", ".DS_Store"))) {
-                    $msg = "$errMark $reasonFilterSkip"
+                $supportStatus = Get-ArchiveSupportStatus -FullPath $fullPath -IsDirectory $isDir
+                if ($supportStatus -ne 'Supported') {
+                    $skipDetail = if ($supportStatus -eq 'NonFirstVolume') { $reasonNonFirstVol } else { $reasonNotArchive }
+                    $msg = "$skipMark $skipDetail"
                     Set-ProgressStatus -RowIndex $idx -StatusText $msg
-                    $results.Add("$idx $itemName - $msg")
+                    Add-ResultRecord -TargetList $results -IndexText "$idx" -FileName $pkgName -StatusText $msg
                     continue
                 }
 
-                Set-ProgressStatus -RowIndex $idx -StatusText $runningZipText
-                $initialBase = if ($isDir) { $itemName } else { [System.IO.Path]::GetFileNameWithoutExtension($fullPath) }
-                if ([string]::IsNullOrEmpty($initialBase)) { $initialBase = $itemName }
-
-                $targetBase = Resolve-UniqueTargetName -RowIndex $idx -ItemDir $itemDir -InitialBase $initialBase -ExtName $extName -DisplayName $itemName
-                if ($script:isStopped) {
-                    Mark-RemainingAsStopped -StartIndex $idx
-                    break
+                Set-ProgressStatus -RowIndex $idx -StatusText $runningUnzipText
+                if (-not (Test-Path -LiteralPath $mergeDir)) {
+                    New-Item -ItemType Directory -Path $mergeDir -Force | Out-Null
                 }
-                if ([string]::IsNullOrEmpty($targetBase)) {
-                    $msg = "$errMark $reasonDupSkip"
-                    Set-ProgressStatus -RowIndex $idx -StatusText $msg
-                    $results.Add("$idx $itemName - $msg")
-                    continue
-                }
+                $stageDir = Join-Path $mergeDir (".__tmp_" + [guid]::NewGuid().ToString("N"))
+                New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
-                if (-not (Wait-IfPausedOrStopped -ActiveRow $idx)) {
-                    Mark-RemainingAsStopped -StartIndex $idx
-                    break
-                }
+                $is7zArchive = ($pkgName -match '(?i)\.7z(?:\.\d{3,})?$')
+                $isZipArchive = ($pkgName -match '(?i)\.zip(?:\.\d{3,})?$')
+                $isEncrypted7z = $false
+                $isPasswordRequired = $false
+                $usedBatchThisItem = $false
+                $extractExitCode = 0
+                $last7zOutput = @()
 
-                $targetZip = Join-Path $itemDir ($targetBase + "." + $extName)
-                Set-ProgressStatus -RowIndex $idx -StatusText $runningZipText
-                $z7Args = Build-7zCompressArgs -Opts $zipOpts -OutArchivePath $targetZip -InputPaths @($fullPath) -ExcludeSysFiles $isDir
-                $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList $z7Args
-                $last7zOutput = $runRes.Output
-                $zipExitCode = $runRes.ExitCode
+                if ($is7zArchive) {
+                    $listRes = Invoke-7zProcess -ExePath $z7 -ArgumentList @("l", "-slt", "-sccWIN", $fullPath)
+                    $last7zOutput = $listRes.Output
+                    $isEncrypted7z = [bool]($listRes.EncryptedSignal -or $listRes.PasswordSignal)
 
-                if ($script:isStopped) {
-                    Remove-ArchiveAndVolumes -OutDir $itemDir -BaseName $targetBase -ExtName $extName
-                    Mark-RemainingAsStopped -StartIndex $idx
-                    break
-                }
-
-                if ($zipExitCode -eq 0) {
-                    $delOk = $true
-                    if ($zipOpts.DeleteSource) {
-                        $delOk = Remove-PermanentTarget -TargetPath $fullPath
+                    if ($script:isStopped) {
+                        Remove-PermanentDir -TargetPath $stageDir
+                        Mark-RemainingAsStopped -StartIndex $idx
+                        break
                     }
-                    $okText = if ($delOk) { $okMark } else { "$okMark $reasonDelSrcErr" }
-                    Set-ProgressStatus -RowIndex $idx -StatusText $okText
-                    $results.Add("$idx $itemName - $okText")
+
+                    if ($applyBatchPwd -and (-not [string]::IsNullOrEmpty($batchPwd))) {
+                        $usedBatchThisItem = $true
+                        $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y", ("-p" + $batchPwd))
+                        $last7zOutput = $runRes.Output
+                        $extractExitCode = $runRes.ExitCode
+                    } elseif ($isEncrypted7z) {
+                        $extractExitCode = 1
+                    } else {
+                        $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y")
+                        $last7zOutput = $runRes.Output
+                        $extractExitCode = $runRes.ExitCode
+                    }
+                } elseif ($isZipArchive) {
+                    if ($applyBatchPwd -and (-not [string]::IsNullOrEmpty($batchPwd))) {
+                        $usedBatchThisItem = $true
+                        $z7Args = @("x", $fullPath, "-o$stageDir", "-mcp=936", "-sccWIN", "-y", ("-p" + $batchPwd))
+                    } else {
+                        $z7Args = @("x", $fullPath, "-o$stageDir", "-mcp=936", "-sccWIN", "-y")
+                    }
+                    $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList $z7Args
+                    $last7zOutput = $runRes.Output
+                    $extractExitCode = $runRes.ExitCode
+                    $isPasswordRequired = [bool]$runRes.PasswordSignal
                 } else {
-                    Remove-ArchiveAndVolumes -OutDir $itemDir -BaseName $targetBase -ExtName $extName
-                    $detailZipReason = Format-7zFailureReason -BaseReason $reasonZipErr -ExitCode $zipExitCode -OutputLines $last7zOutput
-                    $msg = "$errMark $detailZipReason"
-                    Set-ProgressStatus -RowIndex $idx -StatusText $msg
-                    $results.Add("$idx $itemName - $msg")
+                    if ($applyBatchPwd -and (-not [string]::IsNullOrEmpty($batchPwd))) {
+                        $usedBatchThisItem = $true
+                        $z7Args = @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y", ("-p" + $batchPwd))
+                    } else {
+                        $z7Args = @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y")
+                    }
+                    $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList $z7Args
+                    $last7zOutput = $runRes.Output
+                    $extractExitCode = $runRes.ExitCode
+                    $isPasswordRequired = [bool]$runRes.PasswordSignal
                 }
+
+                if ($script:isStopped) {
+                    Remove-PermanentDir -TargetPath $stageDir
+                    Mark-RemainingAsStopped -StartIndex $idx
+                    break
+                }
+
+                $skipped = $false
+                $shouldAskPassword = ($isEncrypted7z -or $isPasswordRequired)
+                if (($extractExitCode -ne 0) -and $shouldAskPassword) {
+                    $firstAsk = $true
+                    while ($extractExitCode -ne 0) {
+                        Remove-PermanentDir -TargetPath $stageDir
+                        New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+
+                        if (-not (Wait-IfPausedOrStopped -ActiveRow $idx)) {
+                            $skipped = $true
+                            break
+                        }
+
+                        if ((-not $firstAsk) -or $usedBatchThisItem) {
+                            if ($usedBatchThisItem) {
+                                $applyBatchPwd = $false
+                                $batchPwd = $null
+                                $usedBatchThisItem = $false
+                            }
+                            Set-ProgressStatus -RowIndex $idx -StatusText "$errMark $wrongPwdMsg"
+                            Show-TopMessage -Message $wrongPwdMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
+                            $promptText = "$pkgName`r`n$retryPwdPrompt"
+                        } else {
+                            $firstAsk = $false
+                            $promptText = "$pkgName`r`n$needPwdPrompt"
+                        }
+
+                        Set-ProgressStatus -RowIndex $idx -StatusText $waitPwdStatusText
+                        $pwdRes = Show-UnzipPasswordDialog -Prompt $promptText -Title $unzipText -DefaultApplyAll $applyBatchPwd
+                        if ($pwdRes.Cancelled -or [string]::IsNullOrEmpty($pwdRes.Password)) {
+                            $skipped = $true
+                            break
+                        }
+
+                        $tryPwd = $pwdRes.Password
+                        $applyBatchPwd = $pwdRes.ApplyAll
+                        if ($applyBatchPwd) {
+                            $batchPwd = $tryPwd
+                        }
+
+                        if (-not (Wait-IfPausedOrStopped -ActiveRow $idx)) {
+                            $skipped = $true
+                            break
+                        }
+
+                        Set-ProgressStatus -RowIndex $idx -StatusText $runningUnzipText
+                        if ($isZipArchive) {
+                            $z7ArgsRetry = @("x", $fullPath, "-o$stageDir", "-mcp=936", "-sccWIN", "-y", ("-p" + $tryPwd))
+                        } else {
+                            $z7ArgsRetry = @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y", ("-p" + $tryPwd))
+                        }
+                        $retryRes = Invoke-7zProcess -ExePath $z7 -ArgumentList $z7ArgsRetry
+                        $last7zOutput = $retryRes.Output
+                        $extractExitCode = $retryRes.ExitCode
+
+                        if ($script:isStopped) {
+                            $skipped = $true
+                            break
+                        }
+
+                        if (($extractExitCode -ne 0) -and (-not $retryRes.PasswordSignal)) {
+                            break
+                        }
+                    }
+                }
+
+                if ($script:isStopped) {
+                    Remove-PermanentDir -TargetPath $stageDir
+                    Mark-RemainingAsStopped -StartIndex $idx
+                    break
+                }
+
+                if ($skipped) {
+                    Remove-PermanentDir -TargetPath $stageDir
+                    $msg = "$skipMark $reasonPwdOrSkip"
+                    Set-ProgressStatus -RowIndex $idx -StatusText $msg
+                    Add-ResultRecord -TargetList $results -IndexText "$idx" -FileName $pkgName -StatusText $msg
+                } elseif ($extractExitCode -ne 0) {
+                    Remove-PermanentDir -TargetPath $stageDir
+                    $detailReason = Format-7zFailureReason -BaseReason $reasonUnzipErr -ExitCode $extractExitCode -OutputLines $last7zOutput
+                    $msg = "$errMark $detailReason"
+                    Set-ProgressStatus -RowIndex $idx -StatusText $msg
+                    Add-ResultRecord -TargetList $results -IndexText "$idx" -FileName $pkgName -StatusText $msg
+                } else {
+                    try {
+                        $mergeResult = Move-StageToMergeDir -StageDir $stageDir -MergeDir $mergeDir
+                        Remove-PermanentDir -TargetPath $stageDir
+                        if ($mergeResult.Cancelled) {
+                            $cancelText = "$cancelMark 已取消解压，未覆盖现有文件"
+                            Set-ProgressStatus -RowIndex $idx -StatusText $cancelText
+                            Add-ResultRecord -TargetList $results -IndexText "$idx" -FileName $pkgName -StatusText $cancelText
+                        } elseif (($mergeResult.ExtractedFiles -eq 0) -and ($mergeResult.CreatedDirs -eq 0) -and ($mergeResult.Skipped -gt 0)) {
+                            $skipText = "$skipMark 跳过冲突 $($mergeResult.Skipped) 项（未解压新文件）"
+                            Set-ProgressStatus -RowIndex $idx -StatusText $skipText
+                            Add-ResultRecord -TargetList $results -IndexText "$idx" -FileName $pkgName -StatusText $skipText
+                        } else {
+                            $detailParts = New-Object System.Collections.Generic.List[string]
+                            if ($mergeResult.Renamed -gt 0) { $detailParts.Add("自动加后缀 $($mergeResult.Renamed) 项") }
+                            if ($mergeResult.Skipped -gt 0) { $detailParts.Add("跳过冲突 $($mergeResult.Skipped) 项") }
+                            $okDetail = if ($detailParts.Count -gt 0) { "$okMark（$($detailParts -join '，')）" } else { $okMark }
+                            Set-ProgressStatus -RowIndex $idx -StatusText $okDetail
+                            Add-ResultRecord -TargetList $results -IndexText "$idx" -FileName $pkgName -StatusText $okDetail
+                        }
+                    } catch {
+                        Remove-PermanentDir -TargetPath $stageDir
+                        $msg = "$errMark $reasonMoveErr`: $($_.Exception.Message)"
+                        Set-ProgressStatus -RowIndex $idx -StatusText $msg
+                        Add-ResultRecord -TargetList $results -IndexText "$idx" -FileName $pkgName -StatusText $msg
+                    }
+                }
+            }
+        } else {
+            $extName = Get-OutputExtension -Opts $zipOpts
+
+            if ($ZipMode -eq "Single") {
+                Remove-ArchiveAndVolumes -OutDir $outDir -BaseName $archiveBase -ExtName $extName
+
+                $validTargets = New-Object System.Collections.Generic.List[string]
+                $validIndices = New-Object System.Collections.Generic.List[int]
+
+                foreach ($item in $files) {
+                    $idx++
+                    if (-not (Wait-IfPausedOrStopped -ActiveRow $idx)) {
+                        Mark-RemainingAsStopped -StartIndex $idx
+                        $validTargets.Clear()
+                        break
+                    }
+
+                    $fullPath = $item.FullName.TrimEnd('\')
+                    $itemName = Split-Path -Leaf $fullPath
+                    $isDir = ($item -is [System.IO.DirectoryInfo]) -or (Test-Path -LiteralPath $fullPath -PathType Container)
+
+                    if ($isDir -or ($itemName -notin @("Thumbs.db", "desktop.ini", ".DS_Store"))) {
+                        $validTargets.Add($fullPath)
+                        $validIndices.Add($idx)
+                        Set-ProgressStatus -RowIndex $idx -StatusText "已加入合并压缩队列"
+                    } else {
+                        $msg = "$skipMark $reasonFilterSkip"
+                        Set-ProgressStatus -RowIndex $idx -StatusText $msg
+                        Add-ResultRecord -TargetList $results -IndexText "$idx" -FileName $itemName -StatusText $msg
+                    }
+                }
+
+                if (($validTargets.Count -gt 0) -and (-not $script:isStopped)) {
+                    $mergeListFile = New-Temp7zListFile -Paths $validTargets.ToArray()
+                    try {
+                        $z7Args = Build-7zCompressArgs -Opts $zipOpts -OutArchivePath $outZip -InputPaths $validTargets.ToArray() -ExcludeSysFiles $true -ListFilePath $mergeListFile
+                        $progressItemList = New-Object 'System.Collections.Generic.List[object]'
+                        foreach ($validRowIndex in $validIndices) {
+                            $validItemPath = $files[$validRowIndex - 1].FullName.TrimEnd('\')
+                            $progressItemList.Add([pscustomobject]@{
+                                RowIndex = [int]$validRowIndex
+                                Name = (Split-Path -Leaf $validItemPath)
+                                FullPath = $validItemPath
+                            })
+                        }
+                        $progressItems = $progressItemList.ToArray()
+                        $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList $z7Args -ProgressItems $progressItems
+                        $last7zOutput = $runRes.Output
+                        $zipExitCode = $runRes.ExitCode
+                    } finally {
+                        Remove-TempMergeListFile -ListPath $mergeListFile
+                    }
+
+                    if ($script:isStopped) {
+                        Remove-ArchiveAndVolumes -OutDir $outDir -BaseName $archiveBase -ExtName $extName
+                        foreach ($vIdx in $validIndices) {
+                            $vName = Split-Path -Leaf ($files[$vIdx - 1].FullName.TrimEnd('\'))
+                            $msg = "$cancelMark $reasonStopped"
+                            Set-ProgressStatus -RowIndex $vIdx -StatusText $msg
+                            Add-ResultRecord -TargetList $results -IndexText "$vIdx" -FileName $vName -StatusText $msg
+                        }
+                    } elseif ($zipExitCode -eq 0) {
+                        $delFailCount = 0
+                        if ($zipOpts.DeleteSource) {
+                            foreach ($srcPath in $validTargets) {
+                                if (-not (Remove-PermanentTarget -TargetPath $srcPath)) {
+                                    $delFailCount++
+                                }
+                            }
+                        }
+                        $okText = if ($delFailCount -gt 0) { "$okMark $reasonDelSrcErr" } else { $okMark }
+                        foreach ($vIdx in $validIndices) {
+                            $vName = Split-Path -Leaf ($files[$vIdx - 1].FullName.TrimEnd('\'))
+                            Set-ProgressStatus -RowIndex $vIdx -StatusText $okText
+                            Add-ResultRecord -TargetList $results -IndexText "$vIdx" -FileName $vName -StatusText $okText
+                        }
+                    } else {
+                        Remove-ArchiveAndVolumes -OutDir $outDir -BaseName $archiveBase -ExtName $extName
+                        $detailZipReason = Format-7zFailureReason -BaseReason $reasonZipErr -ExitCode $zipExitCode -OutputLines $last7zOutput
+                        foreach ($vIdx in $validIndices) {
+                            $vName = Split-Path -Leaf ($files[$vIdx - 1].FullName.TrimEnd('\'))
+                            $msg = "$errMark $detailZipReason"
+                            Set-ProgressStatus -RowIndex $vIdx -StatusText $msg
+                            Add-ResultRecord -TargetList $results -IndexText "$vIdx" -FileName $vName -StatusText $msg
+                        }
+                    }
+                } elseif ((-not $script:isStopped) -and ($results.Count -eq 0)) {
+                    $script:showFinalSummary = $false
+                    $script:allowCloseProgForm = $true
+                    $progForm.Close()
+                    Show-TopMessage -Message $noValidMsg -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
+                    Exit-Clean 0
+                }
+            } else {
+                foreach ($item in $files) {
+                    $idx++
+                    try {
+                        if (-not (Wait-IfPausedOrStopped -ActiveRow $idx)) {
+                            Mark-RemainingAsStopped -StartIndex $idx
+                            break
+                        }
+
+                        $fullPath = $item.FullName.TrimEnd('\')
+                        $itemDir = Get-SafeParentDir -Path $fullPath
+                        $itemName = Split-Path -Leaf $fullPath
+                        $isDir = ($item -is [System.IO.DirectoryInfo]) -or (Test-Path -LiteralPath $fullPath -PathType Container)
+
+                        if ((-not $isDir) -and ($itemName -in @("Thumbs.db", "desktop.ini", ".DS_Store"))) {
+                            $msg = "$skipMark $reasonFilterSkip"
+                            Set-ProgressStatus -RowIndex $idx -StatusText $msg
+                            Add-ResultRecord -TargetList $results -IndexText "$idx" -FileName $itemName -StatusText $msg
+                            continue
+                        }
+
+                        Set-ProgressStatus -RowIndex $idx -StatusText $runningZipText
+                        $initialBase = if ($isDir) { $itemName } else { [System.IO.Path]::GetFileNameWithoutExtension($fullPath) }
+                        if ([string]::IsNullOrEmpty($initialBase)) { $initialBase = $itemName }
+
+                        $targetBase = Resolve-UniqueTargetName -RowIndex $idx -ItemDir $itemDir -InitialBase $initialBase -ExtName $extName -DisplayName $itemName
+                        if ($script:isStopped) {
+                            Mark-RemainingAsStopped -StartIndex $idx
+                            break
+                        }
+                        if ([string]::IsNullOrEmpty($targetBase)) {
+                            $msg = "$skipMark $reasonDupSkip"
+                            Set-ProgressStatus -RowIndex $idx -StatusText $msg
+                            Add-ResultRecord -TargetList $results -IndexText "$idx" -FileName $itemName -StatusText $msg
+                            continue
+                        }
+
+                        if (-not (Wait-IfPausedOrStopped -ActiveRow $idx)) {
+                            Mark-RemainingAsStopped -StartIndex $idx
+                            break
+                        }
+
+                        $targetZip = Join-Path $itemDir ($targetBase + "." + $extName)
+                        Set-ProgressStatus -RowIndex $idx -StatusText $runningZipText
+                        $z7Args = Build-7zCompressArgs -Opts $zipOpts -OutArchivePath $targetZip -InputPaths @($fullPath) -ExcludeSysFiles $isDir
+                        $singleProgressItem = @([pscustomobject]@{
+                            RowIndex = [int]$idx
+                            Name = $itemName
+                            FullPath = $fullPath
+                        })
+                        $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList $z7Args -ProgressItems $singleProgressItem
+                        $last7zOutput = $runRes.Output
+                        $zipExitCode = $runRes.ExitCode
+
+                        if ($script:isStopped) {
+                            Remove-ArchiveAndVolumes -OutDir $itemDir -BaseName $targetBase -ExtName $extName
+                            Mark-RemainingAsStopped -StartIndex $idx
+                            break
+                        }
+
+                        if ($zipExitCode -eq 0) {
+                            $delOk = $true
+                            if ($zipOpts.DeleteSource) {
+                                $delOk = Remove-PermanentTarget -TargetPath $fullPath
+                            }
+                            $okText = if ($delOk) { $okMark } else { "$okMark $reasonDelSrcErr" }
+                            Set-ProgressStatus -RowIndex $idx -StatusText $okText
+                            Add-ResultRecord -TargetList $results -IndexText "$idx" -FileName $itemName -StatusText $okText
+                        } else {
+                            Remove-ArchiveAndVolumes -OutDir $itemDir -BaseName $targetBase -ExtName $extName
+                            $detailZipReason = Format-7zFailureReason -BaseReason $reasonZipErr -ExitCode $zipExitCode -OutputLines $last7zOutput
+                            $msg = "$errMark $detailZipReason"
+                            Set-ProgressStatus -RowIndex $idx -StatusText $msg
+                            Add-ResultRecord -TargetList $results -IndexText "$idx" -FileName $itemName -StatusText $msg
+                        }
+                    } catch {
+                        $itemName = if ($null -ne $item) { Split-Path -Leaf ([string]$item.FullName) } else { "第 $idx 项" }
+                        $detail = $_.Exception.Message
+                        $msg = "$errMark 处理异常：$detail"
+                        try { Set-ProgressStatus -RowIndex $idx -StatusText $msg } catch {}
+                        Add-ResultRecord -TargetList $results -IndexText "$idx" -FileName $itemName -StatusText $msg
+                        continue
+                    }
+                }
+            }
+        }
+    } catch {
+        $fatalMessage = $_.Exception.Message
+        Add-ResultRecord -TargetList $results -IndexText "-" -FileName "系统提示" -StatusText "执行流程异常：$fatalMessage"
+    } finally {
+        $script:allowCloseProgForm = $true
+        try { $progForm.Close() } catch {}
+        try { $progForm.Dispose() } catch {}
+        try { if ($null -ne $progRowSpacer) { $progRowSpacer.Dispose() } } catch {}
+
+        $elapsedText = "00:00:00"
+        try {
+            if ($null -ne $script:taskClock) {
+                $script:taskClock.Stop()
+                $elapsedTotal = $script:taskClock.Elapsed
+                if ($elapsedTotal.TotalDays -ge 1) {
+                    $elapsedText = ('{0}天 {1:00}:{2:00}:{3:00}' -f [int][Math]::Floor($elapsedTotal.TotalDays), $elapsedTotal.Hours, $elapsedTotal.Minutes, $elapsedTotal.Seconds)
+                } else {
+                    $elapsedText = ('{0:00}:{1:00}:{2:00}' -f [int][Math]::Floor($elapsedTotal.TotalHours), $elapsedTotal.Minutes, $elapsedTotal.Seconds)
+                }
+            }
+        } catch {}
+
+        if ($script:showFinalSummary) {
+            if ($results.Count -gt 0) {
+                Show-ResultSummaryDialog -ResultLines $results -ElapsedText $elapsedText
+            } else {
+                Show-TopMessage -Message "操作已结束，但没有生成可汇总的结果。请检查所选项目及执行日志。" -Title $tipTitle -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
             }
         }
     }
 } finally {
-    $script:allowCloseProgForm = $true
-    try { $progForm.Close() } catch {}
-    $progForm.Dispose()
-}
-
-if ($results.Count -gt 0) {
-    Show-ResultSummaryDialog -ResultLines $results
+    Remove-TempMergeListFile
+    try { if ($null -ne $script:uiFont) { $script:uiFont.Dispose() } } catch {}
 }
