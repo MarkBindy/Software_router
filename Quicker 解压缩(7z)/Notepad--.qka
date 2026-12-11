@@ -1,0 +1,2465 @@
+{
+  "LimitSingleInstance": true,
+  "SummaryExpression": "$$",
+  "SubPrograms": [],
+  "Variables": [
+    {
+      "Key": "files",
+      "IsLocked": false,
+      "Type": 4,
+      "Desc": "资源管理器中当前选中的有效普通文件列表（已排除文件夹与压缩包）",
+      "DefaultValue": null,
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    },
+    {
+      "Key": "text",
+      "IsLocked": false,
+      "Type": 0,
+      "Desc": "拼接后的文件参数",
+      "DefaultValue": "",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    },
+    {
+      "Key": "设置_程序路径",
+      "IsLocked": true,
+      "Type": 0,
+      "Desc": "已找到或下载的 Notepad-- 主程序路径，保存后下次优先复用；路径失效时重新搜索",
+      "DefaultValue": "",
+      "SaveState": true,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    },
+    {
+      "Key": "archivePath",
+      "IsLocked": false,
+      "Type": 0,
+      "Desc": "下载的 Notepad-- 便携版 ZIP 文件路径",
+      "DefaultValue": "",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    },
+    {
+      "Key": "isSuccess",
+      "IsLocked": false,
+      "Type": 2,
+      "Desc": "步骤执行状态",
+      "DefaultValue": "false",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    },
+    {
+      "Key": "extractFolder",
+      "IsLocked": false,
+      "Type": 0,
+      "Desc": "便携版 ZIP 解压目录",
+      "DefaultValue": "",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    },
+    {
+      "Key": "tarError",
+      "IsLocked": false,
+      "Type": 0,
+      "Desc": "Windows tar.exe 解压错误信息",
+      "DefaultValue": "",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    },
+    {
+      "Key": "selectedFileCount",
+      "IsLocked": false,
+      "Type": 1,
+      "Desc": "动作启动时资源管理器中原始选中项目数量",
+      "DefaultValue": "0",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    },
+    {
+      "Key": "selectedText",
+      "IsLocked": false,
+      "Type": 0,
+      "Desc": "通过获取选中文本模块取得的当前选区文字",
+      "DefaultValue": "",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    },
+    {
+      "Key": "clipboardText",
+      "IsLocked": false,
+      "Type": 0,
+      "Desc": "没有选区时读取的剪贴板纯文本",
+      "DefaultValue": "",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    },
+    {
+      "Key": "textContent",
+      "IsLocked": false,
+      "Type": 0,
+      "Desc": "选区或剪贴板中最终需要粘贴到 Notepad-- 新标签页的文字内容",
+      "DefaultValue": "",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    },
+    {
+      "Key": "searchResults",
+      "IsLocked": false,
+      "Type": 4,
+      "Desc": "Everything 搜索返回的候选路径列表",
+      "DefaultValue": null,
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    },
+    {
+      "Key": "consoleOutput",
+      "IsLocked": false,
+      "Type": 0,
+      "Desc": "窗口隐藏",
+      "DefaultValue": "",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": ""
+    },
+    {
+      "Key": "evOk",
+      "IsLocked": false,
+      "Type": 2,
+      "Desc": "判断Everything存在",
+      "DefaultValue": "",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": ""
+    },
+    {
+      "Key": "evBtn",
+      "IsLocked": false,
+      "Type": 0,
+      "Desc": "Everything 程序路径",
+      "DefaultValue": "",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": ""
+    },
+    {
+      "Key": "everythingPath",
+      "IsLocked": false,
+      "Type": 0,
+      "Desc": "查找到或手动选择的 Everything.exe 路径",
+      "DefaultValue": "",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    },
+    {
+      "Key": "isNonExplorerWindow",
+      "IsLocked": false,
+      "Type": 1,
+      "Desc": "是否处于非资源管理器/非桌面窗口（PowerShell 输出的数值标记）",
+      "DefaultValue": "0",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    },
+    {
+      "Key": "releaseApiError",
+      "IsLocked": false,
+      "Type": 0,
+      "Desc": "下载或校验 Notepad-- 便携版时的错误信息",
+      "DefaultValue": "",
+      "SaveState": false,
+      "IsInput": false,
+      "IsOutput": false,
+      "ParamName": "",
+      "InputParamInfo": null,
+      "OutputParamInfo": null,
+      "TableDef": null,
+      "CustomType": null,
+      "Group": null
+    }
+  ],
+  "Steps": [
+    {
+      "StepRunnerKey": "sys:getSelectedFiles",
+      "InputParams": {
+        "operation": {
+          "VarKey": null,
+          "Value": "getSelection"
+        },
+        "waitMs": {
+          "VarKey": null,
+          "Value": "200"
+        },
+        "sortType": {
+          "VarKey": null,
+          "Value": "Default"
+        },
+        "stopIfFail": {
+          "VarKey": null,
+          "Value": "0"
+        }
+      },
+      "OutputParams": {
+        "isSuccess": "isSuccess",
+        "files": "files",
+        "firstFile": null,
+        "fileNames": null,
+        "firstFileName": null,
+        "fileCount": "selectedFileCount",
+        "errMessage": null
+      },
+      "IfSteps": null,
+      "ElseSteps": null,
+      "Note": "",
+      "Disabled": false,
+      "Collapsed": false,
+      "DelayMs": 0
+    },
+    {
+      "StepRunnerKey": "sys:if",
+      "InputParams": {
+        "condition": {
+          "VarKey": null,
+          "Value": "$={files} != null"
+        }
+      },
+      "OutputParams": {},
+      "IfSteps": [
+        {
+          "StepRunnerKey": "sys:if",
+          "InputParams": {
+            "condition": {
+              "VarKey": null,
+              "Value": "$={files} != null"
+            }
+          },
+          "OutputParams": {},
+          "IfSteps": [
+            {
+              "StepRunnerKey": "sys:if",
+              "InputParams": {
+                "condition": {
+                  "VarKey": null,
+                  "Value": "$={files}.Count > 0"
+                }
+              },
+              "OutputParams": {},
+              "IfSteps": [
+                {
+                  "StepRunnerKey": "sys:assign",
+                  "InputParams": {
+                    "input": {
+                      "VarKey": null,
+                      "Value": "$={files}.Where(f => System.IO.File.Exists(f) && !System.Text.RegularExpressions.Regex.IsMatch(System.IO.Path.GetExtension(f), \"^\\\\.(zip|7z|rar|tar|gz|tgz|bz2|tbz2|xz|txz|lzma|zst|cab|iso|img|wim|esd|arj|lzh|ace|\\\\d{3}|r\\\\d{2}|z\\\\d{2})$\", System.Text.RegularExpressions.RegexOptions.IgnoreCase)).ToList()"
+                    }
+                  },
+                  "OutputParams": {
+                    "output": "files",
+                    "isSuccess": null,
+                    "errMessage": null
+                  },
+                  "IfSteps": null,
+                  "ElseSteps": null,
+                  "Note": "过滤文件夹、压缩包及分卷压缩文件，只保留存在的普通文件交给 Notepad--",
+                  "Disabled": false,
+                  "Collapsed": false,
+                  "DelayMs": 0
+                }
+              ],
+              "ElseSteps": [],
+              "Note": "仅当文件列表非空时执行过滤",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            }
+          ],
+          "ElseSteps": [],
+          "Note": "先确认文件列表已初始化",
+          "Disabled": false,
+          "Collapsed": false,
+          "DelayMs": 0
+        }
+      ],
+      "ElseSteps": [],
+      "Note": "仅当获取到的文件列表非空时执行过滤，防止空引用异常",
+      "Disabled": false,
+      "Collapsed": true,
+      "DelayMs": 0
+    },
+    {
+      "StepRunnerKey": "sys:if",
+      "InputParams": {
+        "condition": {
+          "VarKey": null,
+          "Value": "$={selectedFileCount} > 0"
+        }
+      },
+      "OutputParams": {},
+      "IfSteps": [
+        {
+          "StepRunnerKey": "sys:if",
+          "InputParams": {
+            "condition": {
+              "VarKey": null,
+              "Value": "$={files} == null"
+            }
+          },
+          "OutputParams": {},
+          "IfSteps": [
+            {
+              "StepRunnerKey": "sys:stop",
+              "InputParams": {
+                "method": {
+                  "VarKey": null,
+                  "Value": "default"
+                },
+                "isError": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "return": {
+                  "VarKey": null,
+                  "Value": ""
+                },
+                "showMessage": {
+                  "VarKey": null,
+                  "Value": "所选内容均为文件夹、压缩包或压缩分卷，已跳过；没有可交给 Notepad-- 打开的普通文件。"
+                }
+              },
+              "OutputParams": {},
+              "IfSteps": null,
+              "ElseSteps": null,
+              "Note": "没有可打开的普通文件时结束动作",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            }
+          ],
+          "ElseSteps": [
+            {
+              "StepRunnerKey": "sys:if",
+              "InputParams": {
+                "condition": {
+                  "VarKey": null,
+                  "Value": "$={files}.Count == 0"
+                }
+              },
+              "OutputParams": {},
+              "IfSteps": [
+                {
+                  "StepRunnerKey": "sys:stop",
+                  "InputParams": {
+                    "method": {
+                      "VarKey": null,
+                      "Value": "default"
+                    },
+                    "isError": {
+                      "VarKey": null,
+                      "Value": "0"
+                    },
+                    "return": {
+                      "VarKey": null,
+                      "Value": ""
+                    },
+                    "showMessage": {
+                      "VarKey": null,
+                      "Value": "所选内容均为文件夹、压缩包或压缩分卷，已跳过；没有可交给 Notepad-- 打开的普通文件。"
+                    }
+                  },
+                  "OutputParams": {},
+                  "IfSteps": null,
+                  "ElseSteps": null,
+                  "Note": "没有可打开的普通文件时结束动作",
+                  "Disabled": false,
+                  "Collapsed": false,
+                  "DelayMs": 0
+                }
+              ],
+              "ElseSteps": [],
+              "Note": "选中了项目但过滤后没有可打开的普通文件",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            }
+          ],
+          "Note": "选中项目时检查过滤后的文件列表",
+          "Disabled": false,
+          "Collapsed": false,
+          "DelayMs": 0
+        }
+      ],
+      "ElseSteps": [],
+      "Note": "有选区内容",
+      "Disabled": false,
+      "Collapsed": true,
+      "DelayMs": 0
+    },
+    {
+      "StepRunnerKey": "sys:if",
+      "InputParams": {
+        "condition": {
+          "VarKey": null,
+          "Value": "$={selectedFileCount} == 0"
+        }
+      },
+      "OutputParams": {},
+      "IfSteps": [
+        {
+          "StepRunnerKey": "sys:runScript",
+          "InputParams": {
+            "script": {
+              "VarKey": null,
+              "Value": "Add-Type @\"\nusing System;\nusing System.Runtime.InteropServices;\nusing System.Text;\npublic class QuickerFgWin {\n    [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow();\n    [DllImport(\"user32.dll\", CharSet = CharSet.Auto)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);\n}\n\"@\n$hwnd = [QuickerFgWin]::GetForegroundWindow()\n$sb = New-Object System.Text.StringBuilder 256\n[void][QuickerFgWin]::GetClassName($hwnd, $sb, $sb.Capacity)\n$className = $sb.ToString().Trim()\n$desktopClasses = @('CabinetWClass','ExploreWClass','Progman','WorkerW')\nif ($desktopClasses -contains $className) { [Console]::Out.WriteLine('0') } else { [Console]::Out.WriteLine('1') }"
+            },
+            "type": {
+              "VarKey": null,
+              "Value": "PS"
+            },
+            "encoding": {
+              "VarKey": null,
+              "Value": "default"
+            },
+            "outputEncoding": {
+              "VarKey": null,
+              "Value": "oem"
+            },
+            "scriptParams": {
+              "VarKey": null,
+              "Value": ""
+            },
+            "runAsAdmin": {
+              "VarKey": null,
+              "Value": "0"
+            },
+            "waitToExit": {
+              "VarKey": null,
+              "Value": "1"
+            }
+          },
+          "OutputParams": {
+            "stdoutOnly": "isNonExplorerWindow"
+          },
+          "IfSteps": null,
+          "ElseSteps": null,
+          "Note": "检测当前前台窗口类名，判断是否为资源管理器或桌面空白处",
+          "Disabled": false,
+          "Collapsed": false,
+          "DelayMs": 0
+        },
+        {
+          "StepRunnerKey": "sys:if",
+          "InputParams": {
+            "condition": {
+              "VarKey": null,
+              "Value": "$={isNonExplorerWindow} == 1"
+            }
+          },
+          "OutputParams": {},
+          "IfSteps": [
+            {
+              "StepRunnerKey": "sys:getSelectedText",
+              "InputParams": {
+                "format": {
+                  "VarKey": null,
+                  "Value": "UnicodeText"
+                },
+                "waitMs": {
+                  "VarKey": null,
+                  "Value": "350"
+                },
+                "repeat": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "tryNoClipboard": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "useActionParam": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "trim": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "stopIfFail": {
+                  "VarKey": null,
+                  "Value": "0"
+                }
+              },
+              "OutputParams": {
+                "isSuccess": null,
+                "output": "selectedText",
+                "outputEncoded": null,
+                "url": null
+              },
+              "IfSteps": null,
+              "ElseSteps": null,
+              "Note": "获取当前选中的文字；没有选区时不终止，继续尝试读取剪贴板",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            },
+            {
+              "StepRunnerKey": "sys:assign",
+              "InputParams": {
+                "input": {
+                  "VarKey": null,
+                  "Value": "$={selectedText}"
+                }
+              },
+              "OutputParams": {
+                "output": "textContent"
+              },
+              "IfSteps": null,
+              "ElseSteps": null,
+              "Note": "优先采用选中的文字",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            },
+            {
+              "StepRunnerKey": "sys:if",
+              "InputParams": {
+                "condition": {
+                  "VarKey": null,
+                  "Value": "$={textContent}.Length == 0"
+                }
+              },
+              "OutputParams": {},
+              "IfSteps": [
+                {
+                  "StepRunnerKey": "sys:getClipboardText",
+                  "InputParams": {
+                    "format": {
+                      "VarKey": null,
+                      "Value": "UnicodeText"
+                    },
+                    "customFormat": {
+                      "VarKey": null,
+                      "Value": ""
+                    },
+                    "encoding": {
+                      "VarKey": null,
+                      "Value": "utf-8"
+                    },
+                    "waitMs": {
+                      "VarKey": null,
+                      "Value": "100"
+                    },
+                    "stopIfFail": {
+                      "VarKey": null,
+                      "Value": "0"
+                    }
+                  },
+                  "OutputParams": {
+                    "isSuccess": null,
+                    "output": "clipboardText",
+                    "cleanHtml": null,
+                    "htmlDoc": null,
+                    "url": null,
+                    "elapsedMs": null
+                  },
+                  "IfSteps": null,
+                  "ElseSteps": null,
+                  "Note": "没有选中文字时读取剪贴板纯文本",
+                  "Disabled": false,
+                  "Collapsed": false,
+                  "DelayMs": 0
+                },
+                {
+                  "StepRunnerKey": "sys:assign",
+                  "InputParams": {
+                    "input": {
+                      "VarKey": null,
+                      "Value": "$={clipboardText}"
+                    }
+                  },
+                  "OutputParams": {
+                    "output": "textContent"
+                  },
+                  "IfSteps": null,
+                  "ElseSteps": null,
+                  "Note": "使用剪贴板文字作为编辑内容",
+                  "Disabled": false,
+                  "Collapsed": false,
+                  "DelayMs": 0
+                }
+              ],
+              "ElseSteps": [],
+              "Note": "选区为空时回退读取剪贴板",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            }
+          ],
+          "ElseSteps": [],
+          "Note": "仅当不在资源管理器/桌面空白处时，才读取选区或剪贴板",
+          "Disabled": false,
+          "Collapsed": true,
+          "DelayMs": 0
+        }
+      ],
+      "ElseSteps": [],
+      "Note": "未选文件时：在资源管理器/桌面空白处仅开空白页；在其他窗口中读取选区或剪贴板",
+      "Disabled": false,
+      "Collapsed": true,
+      "DelayMs": 0
+    },
+    {
+      "StepRunnerKey": "sys:if",
+      "InputParams": {
+        "condition": {
+          "VarKey": null,
+          "Value": "$=System.IO.File.Exists({设置_程序路径}) == false"
+        }
+      },
+      "OutputParams": {},
+      "IfSteps": [
+        {
+          "StepRunnerKey": "sys:assign",
+          "InputParams": {
+            "input": {
+              "VarKey": null,
+              "Value": "$=new string[] { System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), \"Notepad--\", \"Notepad--.exe\"), System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), \"Notepad--\", \"Notepad--.exe\"), System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), \"Notepad--\", \"Notepad--.exe\") }.FirstOrDefault(p => System.IO.File.Exists(p)) ?? (System.IO.Directory.Exists(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), \"Quicker\\\\NotepadMM_Portable\")) ? System.IO.Directory.EnumerateFiles(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), \"Quicker\\\\NotepadMM_Portable\"), \"Notepad--.exe\", System.IO.SearchOption.AllDirectories).FirstOrDefault() : \"\") ?? \"\""
+            },
+            "stopIfFail": {
+              "VarKey": null,
+              "Value": "1"
+            }
+          },
+          "OutputParams": {
+            "isSuccess": null,
+            "output": "设置_程序路径",
+            "errMessage": null
+          },
+          "IfSteps": null,
+          "ElseSteps": null,
+          "Note": "优先检查常见本地安装路径与持久化便携版目录，避免不必要地触发搜索或下载",
+          "Disabled": false,
+          "Collapsed": false,
+          "DelayMs": 0
+        },
+        {
+          "StepRunnerKey": "sys:runScript",
+          "InputParams": {
+            "script": {
+              "VarKey": null,
+              "Value": "$ErrorActionPreference = 'Stop'\n$targetName = [string]$args[0]\nif ([string]::IsNullOrWhiteSpace($targetName) -or [IO.Path]::GetFileName($targetName) -ne $targetName -or $targetName -notmatch '\\.exe$') {\n    throw '程序搜索参数无效：必须传入单个 EXE 文件名。'\n}\n$found = $null\n\n# 1. 优先检查本动作约定的本地目录及特定工具目录，避免无意义的全盘扫描。\n$quickerDir = Join-Path $env:LOCALAPPDATA 'Quicker'\n$knownDirs = New-Object 'System.Collections.Generic.List[string]'\nif ($targetName -ieq 'Notepad--.exe') {\n    $knownDirs.Add((Join-Path $quickerDir 'NotepadMM_Portable'))\n} else {\n    $knownDirs.Add((Join-Path $quickerDir 'Everything'))\n    $knownDirs.Add((Join-Path $env:LOCALAPPDATA 'Packages\\DA3D64F4.winui3_ada744ccqxpda\\LocalState\\TubaWinUi3\\Tools\\其他工具\\Everything'))\n}\nforeach ($kd in $knownDirs) {\n    $knownExe = Join-Path $kd $targetName\n    if (Test-Path -LiteralPath $knownExe -PathType Leaf) { $found = $knownExe; break }\n}\n\n# 2. 再搜索 Quicker 目录；权限或损坏目录错误只跳过，不中断整个搜索。\nif (-not $found -and (Test-Path -LiteralPath $quickerDir -PathType Container)) {\n    $hit = Get-ChildItem -LiteralPath $quickerDir -Filter $targetName -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1\n    if ($hit) { $found = $hit.FullName }\n}\n\n# 3. 搜索桌面、下载目录和各磁盘根目录下的常见软件目录（最多再向下一层）。\nif (-not $found) {\n    $dirs = New-Object 'System.Collections.Generic.List[string]'\n    foreach ($candidate in @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:USERPROFILE 'Downloads'))) {\n        if (-not [string]::IsNullOrWhiteSpace($candidate)) { $dirs.Add($candidate) }\n    }\n    foreach ($drive in [IO.DriveInfo]::GetDrives()) {\n        if (-not $drive.IsReady -or $drive.DriveType -in @([IO.DriveType]::CDRom, [IO.DriveType]::Network)) { continue }\n        $root = $drive.RootDirectory.FullName\n        $dirs.Add($root)\n        foreach ($sub in @('Tools','Software','Program','Green','Apps','便携软件','软件')) {\n            $candidate = Join-Path $root $sub\n            if (Test-Path -LiteralPath $candidate -PathType Container) { $dirs.Add($candidate) }\n        }\n    }\n    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)\n    foreach ($dir in $dirs) {\n        if (-not $seen.Add($dir) -or -not (Test-Path -LiteralPath $dir -PathType Container)) { continue }\n        $direct = Join-Path $dir $targetName\n        if (Test-Path -LiteralPath $direct -PathType Leaf) { $found = $direct; break }\n        $hit = Get-ChildItem -LiteralPath $dir -Filter $targetName -File -Depth 1 -ErrorAction SilentlyContinue | Select-Object -First 1\n        if ($hit) { $found = $hit.FullName; break }\n    }\n}\nif ($found) { [Console]::Out.WriteLine($found) }"
+            },
+            "type": {
+              "VarKey": null,
+              "Value": "PS"
+            },
+            "encoding": {
+              "VarKey": null,
+              "Value": "default"
+            },
+            "outputEncoding": {
+              "VarKey": null,
+              "Value": "oem"
+            },
+            "workingDir": {
+              "VarKey": null,
+              "Value": ""
+            },
+            "scriptParams": {
+              "VarKey": null,
+              "Value": "Notepad--.exe"
+            },
+            "runAsAdmin": {
+              "VarKey": null,
+              "Value": "0"
+            },
+            "waitToExit": {
+              "VarKey": null,
+              "Value": "1"
+            }
+          },
+          "OutputParams": {
+            "stdout": null,
+            "stdoutOnly": "设置_程序路径",
+            "stderr": null
+          },
+          "IfSteps": null,
+          "ElseSteps": null,
+          "Note": "查找 Notepad--.exe 程序 文件",
+          "Disabled": true,
+          "Collapsed": false,
+          "DelayMs": 0
+        },
+        {
+          "StepRunnerKey": "sys:if",
+          "InputParams": {
+            "condition": {
+              "VarKey": null,
+              "Value": "$=String.IsNullOrEmpty({设置_程序路径})"
+            }
+          },
+          "OutputParams": {},
+          "IfSteps": [
+            {
+              "StepRunnerKey": "sys:everythingsearch",
+              "InputParams": {
+                "search": {
+                  "VarKey": null,
+                  "Value": "file:notepad--.exe"
+                },
+                "folder": {
+                  "VarKey": null,
+                  "Value": ""
+                },
+                "ext": {
+                  "VarKey": null,
+                  "Value": "exe"
+                },
+                "matchWholeFilename": {
+                  "VarKey": null,
+                  "Value": "1"
+                },
+                "matchWholeWord": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "matchPath": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "matchCase": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "useRegex": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "maxCount": {
+                  "VarKey": null,
+                  "Value": "1"
+                },
+                "sort": {
+                  "VarKey": null,
+                  "Value": "1"
+                },
+                "stopIfFail": {
+                  "VarKey": null,
+                  "Value": "0"
+                }
+              },
+              "OutputParams": {
+                "isSuccess": "evOk",
+                "pathList": "searchResults",
+                "resultCount": null,
+                "rawResult": null,
+                "errMessage": null
+              },
+              "IfSteps": null,
+              "ElseSteps": null,
+              "Note": "常见路径未命中时，使用 Everything 搜索 Notepad--.exe",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            },
+            {
+              "StepRunnerKey": "sys:repeat",
+              "InputParams": {
+                "count": {
+                  "VarKey": null,
+                  "Value": "3"
+                },
+                "stopCondition": {
+                  "VarKey": null,
+                  "Value": "$= {evOk}"
+                },
+                "startIndex": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "repeatDelayMs": {
+                  "VarKey": null,
+                  "Value": "1"
+                },
+                "progressBarTitle": {
+                  "VarKey": null,
+                  "Value": ""
+                }
+              },
+              "OutputParams": {
+                "count": null
+              },
+              "IfSteps": [
+                {
+                  "StepRunnerKey": "sys:if",
+                  "InputParams": {
+                    "condition": {
+                      "VarKey": null,
+                      "Value": "$={evOk} == false"
+                    }
+                  },
+                  "OutputParams": {},
+                  "IfSteps": [
+                    {
+                      "StepRunnerKey": "sys:if",
+                      "InputParams": {
+                        "condition": {
+                          "VarKey": null,
+                          "Value": "$=System.IO.File.Exists({everythingPath}) == false"
+                        }
+                      },
+                      "OutputParams": {},
+                      "IfSteps": [
+                        {
+                          "StepRunnerKey": "sys:runScript",
+                          "InputParams": {
+                            "script": {
+                              "VarKey": null,
+                              "Value": "$ErrorActionPreference = 'Stop'\n$targetName = [string]$args[0]\nif ([string]::IsNullOrWhiteSpace($targetName) -or [IO.Path]::GetFileName($targetName) -ne $targetName -or $targetName -notmatch '\\.exe$') {\n    throw '程序搜索参数无效：必须传入单个 EXE 文件名。'\n}\n$found = $null\n\n# 1. 优先检查本动作约定的本地目录及特定工具目录，避免无意义的全盘扫描。\n$quickerDir = Join-Path $env:LOCALAPPDATA 'Quicker'\n$knownDirs = New-Object 'System.Collections.Generic.List[string]'\nif ($targetName -ieq 'MobaXterm_Personal_25.1_CHS.exe') {\n    $knownDirs.Add((Join-Path $quickerDir 'MobaXterm_Personal_25.1_CHS'))\n} else {\n    $knownDirs.Add((Join-Path $quickerDir 'Everything'))\n    $knownDirs.Add((Join-Path $env:LOCALAPPDATA 'Packages\\DA3D64F4.winui3_ada744ccqxpda\\LocalState\\TubaWinUi3\\Tools\\其他工具\\Everything'))\n}\nforeach ($kd in $knownDirs) {\n    $knownExe = Join-Path $kd $targetName\n    if (Test-Path -LiteralPath $knownExe -PathType Leaf) { $found = $knownExe; break }\n}\n\n# 2. 再搜索 Quicker 目录；权限或损坏目录错误只跳过，不中断整个搜索。\nif (-not $found -and (Test-Path -LiteralPath $quickerDir -PathType Container)) {\n    $hit = Get-ChildItem -LiteralPath $quickerDir -Filter $targetName -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1\n    if ($hit) { $found = $hit.FullName }\n}\n\n# 3. 搜索桌面、下载目录和各磁盘根目录下的常见软件目录（最多再向下一层）。\nif (-not $found) {\n    $dirs = New-Object 'System.Collections.Generic.List[string]'\n    foreach ($candidate in @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:USERPROFILE 'Downloads'))) {\n        if (-not [string]::IsNullOrWhiteSpace($candidate)) { $dirs.Add($candidate) }\n    }\n    foreach ($drive in [IO.DriveInfo]::GetDrives()) {\n        if (-not $drive.IsReady -or $drive.DriveType -in @([IO.DriveType]::CDRom, [IO.DriveType]::Network)) { continue }\n        $root = $drive.RootDirectory.FullName\n        $dirs.Add($root)\n        foreach ($sub in @('Tools','Software','Program','Green','Apps','便携软件','软件')) {\n            $candidate = Join-Path $root $sub\n            if (Test-Path -LiteralPath $candidate -PathType Container) { $dirs.Add($candidate) }\n        }\n    }\n    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)\n    foreach ($dir in $dirs) {\n        if (-not $seen.Add($dir) -or -not (Test-Path -LiteralPath $dir -PathType Container)) { continue }\n        $direct = Join-Path $dir $targetName\n        if (Test-Path -LiteralPath $direct -PathType Leaf) { $found = $direct; break }\n        $hit = Get-ChildItem -LiteralPath $dir -Filter $targetName -File -Depth 1 -ErrorAction SilentlyContinue | Select-Object -First 1\n        if ($hit) { $found = $hit.FullName; break }\n    }\n}\nif ($found) { [Console]::Out.WriteLine($found) }"
+                            },
+                            "type": {
+                              "VarKey": null,
+                              "Value": "PS"
+                            },
+                            "encoding": {
+                              "VarKey": null,
+                              "Value": "default"
+                            },
+                            "outputEncoding": {
+                              "VarKey": null,
+                              "Value": "oem"
+                            },
+                            "workingDir": {
+                              "VarKey": null,
+                              "Value": ""
+                            },
+                            "scriptParams": {
+                              "VarKey": null,
+                              "Value": "Everything.exe"
+                            },
+                            "runAsAdmin": {
+                              "VarKey": null,
+                              "Value": "0"
+                            },
+                            "waitToExit": {
+                              "VarKey": null,
+                              "Value": "1"
+                            }
+                          },
+                          "OutputParams": {
+                            "stdout": null,
+                            "stdoutOnly": "everythingPath",
+                            "stderr": null
+                          },
+                          "IfSteps": null,
+                          "ElseSteps": null,
+                          "Note": "查找 Everything 程序 文件",
+                          "Disabled": false,
+                          "Collapsed": false,
+                          "DelayMs": 0
+                        }
+                      ],
+                      "ElseSteps": [],
+                      "Note": "Everything 程序 路径 为空 或 文件不存在",
+                      "Disabled": false,
+                      "Collapsed": false,
+                      "DelayMs": 0
+                    },
+                    {
+                      "StepRunnerKey": "sys:if",
+                      "InputParams": {
+                        "condition": {
+                          "VarKey": null,
+                          "Value": "$=System.IO.File.Exists({everythingPath})"
+                        }
+                      },
+                      "OutputParams": {},
+                      "IfSteps": [
+                        {
+                          "StepRunnerKey": "sys:run",
+                          "InputParams": {
+                            "path": {
+                              "VarKey": null,
+                              "Value": "$${everythingPath}"
+                            },
+                            "arg": {
+                              "VarKey": null,
+                              "Value": "-startup"
+                            },
+                            "runas": {
+                              "VarKey": null,
+                              "Value": "true"
+                            },
+                            "activateWindowIfRunning": {
+                              "VarKey": null,
+                              "Value": "false"
+                            },
+                            "activateWindowHotkey": {
+                              "VarKey": null,
+                              "Value": ""
+                            },
+                            "alternativePath": {
+                              "VarKey": null,
+                              "Value": ""
+                            },
+                            "stopIfFail": {
+                              "VarKey": null,
+                              "Value": "0"
+                            },
+                            "setWorkingDir": {
+                              "VarKey": null,
+                              "Value": "1"
+                            },
+                            "windowStyle": {
+                              "VarKey": null,
+                              "Value": "0"
+                            },
+                            "waitInputIdle": {
+                              "VarKey": null,
+                              "Value": "false"
+                            },
+                            "waitExit": {
+                              "VarKey": null,
+                              "Value": "false"
+                            },
+                            "username": {
+                              "VarKey": null,
+                              "Value": ""
+                            },
+                            "password": {
+                              "VarKey": null,
+                              "Value": ""
+                            },
+                            "outputEncoding": {
+                              "VarKey": null,
+                              "Value": "oem"
+                            },
+                            "envVariables": {
+                              "VarKey": null,
+                              "Value": ""
+                            }
+                          },
+                          "OutputParams": {
+                            "isSuccess": null,
+                            "pid": null,
+                            "mainWinHandle": null,
+                            "mainWinTitle": null,
+                            "stdout": null,
+                            "stdoutOnly": null,
+                            "stderr": null,
+                            "exitCode": null,
+                            "errMessage": null
+                          },
+                          "IfSteps": null,
+                          "ElseSteps": null,
+                          "Note": "管理员身份运行 everthing",
+                          "Disabled": false,
+                          "Collapsed": false,
+                          "DelayMs": 3000
+                        },
+                        {
+                          "StepRunnerKey": "sys:everythingsearch",
+                          "InputParams": {
+                            "search": {
+                              "VarKey": null,
+                              "Value": "file:notepad--.exe"
+                            },
+                            "folder": {
+                              "VarKey": null,
+                              "Value": ""
+                            },
+                            "ext": {
+                              "VarKey": null,
+                              "Value": "exe"
+                            },
+                            "matchWholeFilename": {
+                              "VarKey": null,
+                              "Value": "1"
+                            },
+                            "matchWholeWord": {
+                              "VarKey": null,
+                              "Value": "0"
+                            },
+                            "matchPath": {
+                              "VarKey": null,
+                              "Value": "0"
+                            },
+                            "matchCase": {
+                              "VarKey": null,
+                              "Value": "0"
+                            },
+                            "useRegex": {
+                              "VarKey": null,
+                              "Value": "0"
+                            },
+                            "maxCount": {
+                              "VarKey": null,
+                              "Value": "1"
+                            },
+                            "sort": {
+                              "VarKey": null,
+                              "Value": "1"
+                            },
+                            "stopIfFail": {
+                              "VarKey": null,
+                              "Value": "0"
+                            }
+                          },
+                          "OutputParams": {
+                            "isSuccess": "evOk",
+                            "pathList": "searchResults",
+                            "resultCount": null,
+                            "rawResult": null,
+                            "errMessage": null
+                          },
+                          "IfSteps": null,
+                          "ElseSteps": null,
+                          "Note": "",
+                          "Disabled": false,
+                          "Collapsed": false,
+                          "DelayMs": 0
+                        },
+                        {
+                          "StepRunnerKey": "sys:if",
+                          "InputParams": {
+                            "condition": {
+                              "VarKey": null,
+                              "Value": "$={evOk}"
+                            }
+                          },
+                          "OutputParams": {},
+                          "IfSteps": [
+                            {
+                              "StepRunnerKey": "sys:break",
+                              "InputParams": {},
+                              "OutputParams": {},
+                              "IfSteps": null,
+                              "ElseSteps": null,
+                              "Note": "",
+                              "Disabled": false,
+                              "Collapsed": false,
+                              "DelayMs": 0
+                            }
+                          ],
+                          "ElseSteps": null,
+                          "Note": "仅当 Everything 搜索已就绪时跳出循环",
+                          "Disabled": false,
+                          "Collapsed": false,
+                          "DelayMs": 0
+                        }
+                      ],
+                      "ElseSteps": [
+                        {
+                          "StepRunnerKey": "sys:MsgBox",
+                          "InputParams": {
+                            "operation": {
+                              "VarKey": null,
+                              "Value": "custom"
+                            },
+                            "message": {
+                              "VarKey": null,
+                              "Value": "未检测到 Notepad--.exe\r\nEverything 进程未运行，是否下载并启动官方最新便携版__查找/下载 Notepad-- ？"
+                            },
+                            "title": {
+                              "VarKey": null,
+                              "Value": "错误"
+                            },
+                            "customIcon": {
+                              "VarKey": null,
+                              "Value": "Error"
+                            },
+                            "customButtons": {
+                              "VarKey": null,
+                              "Value": "[fa:Regular_Check:#4caf50]是(_Y)|Yes\r\n[fa:Regular_FolderOpen:#2196f3]已有程序 - 手动选择(_S)|Select\r\n[fa:Light_Undo:#444444]否（退出停止动作）(_N)|NO"
+                            },
+                            "defaultButton": {
+                              "VarKey": null,
+                              "Value": "Yes"
+                            },
+                            "restoreFocus": {
+                              "VarKey": null,
+                              "Value": "1"
+                            }
+                          },
+                          "OutputParams": {
+                            "result": "evBtn"
+                          },
+                          "IfSteps": null,
+                          "ElseSteps": null,
+                          "Note": "",
+                          "Disabled": false,
+                          "Collapsed": false,
+                          "DelayMs": 0
+                        },
+                        {
+                          "StepRunnerKey": "sys:if",
+                          "InputParams": {
+                            "condition": {
+                              "VarKey": null,
+                              "Value": "$={evBtn} == \"Yes\""
+                            }
+                          },
+                          "OutputParams": {},
+                          "IfSteps": [
+                            {
+                              "StepRunnerKey": "sys:runScript",
+                              "InputParams": {
+                                "script": {
+                                  "VarKey": null,
+                                  "Value": "$ErrorActionPreference = 'Stop'\r\ntry {\r\n    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12\r\n    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 12288\r\n} catch {}\r\n\r\n$destDir = Join-Path $env:LOCALAPPDATA 'Quicker\\Everything'\r\n$exePath = Join-Path $destDir 'Everything.exe'\r\n$zipPath = Join-Path $destDir 'Everything_download.zip'\r\n$stageDir = Join-Path $destDir '_stage_Everything'\r\n\r\n$is64 = [Environment]::Is64BitOperatingSystem\r\n$archTag = if ($is64) { 'x64' } else { 'x86' }\r\n$fallbackVersion = '1.4.1.1032'\r\n$fallbackUrl = \"https://www.voidtools.com/Everything-$fallbackVersion.$archTag.zip\"\r\n$downloadUrl = $fallbackUrl\r\n$targetVersion = $fallbackVersion\r\n$sourceTag = 'EXISTING_VALID'\r\n\r\nfunction Assert-VoidtoolsHttpsUrl {\r\n    param([Parameter(Mandatory = $true)][string]$Url)\r\n    $uri = $null\r\n    if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri)) {\r\n        throw \"下载地址格式无效，已拒绝：$Url\"\r\n    }\r\n    if ($uri.Scheme -ne 'https' -or -not [string]::Equals($uri.Host, 'www.voidtools.com', [StringComparison]::OrdinalIgnoreCase)) {\r\n        throw \"下载地址非 Everything 官网 HTTPS 源（$Url），拒绝将安装包认定为官方可信版本。\"\r\n    }\r\n    return $uri\r\n}\r\n\r\nfunction Test-PortableExe([string]$Path) {\r\n    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }\r\n    $item = Get-Item -LiteralPath $Path -ErrorAction Stop\r\n    if ($item.Length -lt 4096) { return $false }\r\n    $stream = [IO.File]::OpenRead($Path)\r\n    try { return ($stream.ReadByte() -eq 0x4D -and $stream.ReadByte() -eq 0x5A) }\r\n    finally { $stream.Dispose() }\r\n}\r\n\r\nfunction Get-OfficialEverythingSha256Info {\r\n    param(\r\n        [Parameter(Mandatory = $true)][string]$Version,\r\n        [Parameter(Mandatory = $true)][string]$ZipFileName,\r\n        [Parameter(Mandatory = $true)][string]$ArchTag\r\n    )\r\n    $shaUrl = \"https://www.voidtools.com/Everything-$Version.sha256\"\r\n    [void](Assert-VoidtoolsHttpsUrl -Url $shaUrl)\r\n\r\n    try {\r\n        $resp = Invoke-WebRequest -Uri $shaUrl -UseBasicParsing -TimeoutSec 20\r\n    } catch {\r\n        throw \"无法从官网 HTTPS 源获取 SHA-256 校验文件（$shaUrl）：$($_.Exception.Message)。拒绝将安装包认定为官方可信版本。\"\r\n    }\r\n\r\n    if ($resp.StatusCode -lt 200 -or $resp.StatusCode -ge 300 -or [string]::IsNullOrWhiteSpace($resp.Content)) {\r\n        throw \"官网 SHA-256 校验文件响应异常（$shaUrl），拒绝将安装包认定为官方可信版本。\"\r\n    }\r\n\r\n    $zipHash = $null\r\n    $exeHash = $null\r\n    $currentArch = $null\r\n    $lines = $resp.Content -split \"[\\r\\n]+\"\r\n\r\n    foreach ($rawLine in $lines) {\r\n        $line = $rawLine.Trim()\r\n        if ([string]::IsNullOrWhiteSpace($line)) { continue }\r\n        if ($line -match '^#\\s*(x64|x86)\\b') {\r\n            $currentArch = $matches[1].ToLowerInvariant()\r\n            continue\r\n        }\r\n        if ($line -match '^([0-9a-fA-F]{64})\\s+\\*?(.+)$') {\r\n            $hashVal = $matches[1].ToUpperInvariant()\r\n            $itemName = $matches[2].Trim()\r\n            if ([string]::Equals($itemName, $ZipFileName, [StringComparison]::OrdinalIgnoreCase)) {\r\n                $zipHash = $hashVal\r\n            } elseif ([string]::Equals($itemName, 'Everything.exe', [StringComparison]::OrdinalIgnoreCase) -and $currentArch -eq $ArchTag.ToLowerInvariant()) {\r\n                $exeHash = $hashVal\r\n            }\r\n        }\r\n    }\r\n\r\n    if ([string]::IsNullOrWhiteSpace($zipHash)) {\r\n        throw \"官网 SHA-256 校验文件中未找到 $ZipFileName 的官方哈希记录，拒绝将安装包认定为官方可信版本。\"\r\n    }\r\n\r\n    return @{\r\n        ZipSha256 = $zipHash\r\n        ExeSha256 = $exeHash\r\n        ShaUrl    = $shaUrl\r\n    }\r\n}\r\n\r\nNew-Item -ItemType Directory -Path $destDir -Force | Out-Null\r\nif (-not (Test-PortableExe $exePath)) {\r\n    $sourceTag = 'FALLBACK_1.4.1.1032'\r\n    try {\r\n        $response = Invoke-WebRequest -Uri 'https://www.voidtools.com/downloads/' -UseBasicParsing -TimeoutSec 20\r\n        $pattern = \"(Everything-(1\\.4\\.\\d+\\.\\d+)\\.$archTag\\.zip)\"\r\n        if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 300 -and $response.Content -match $pattern) {\r\n            $downloadUrl = 'https://www.voidtools.com/' + $matches[1]\r\n            $targetVersion = $matches[2]\r\n            $sourceTag = 'LATEST_STABLE_1.4'\r\n        }\r\n    } catch {\r\n        $downloadUrl = $fallbackUrl\r\n        $targetVersion = $fallbackVersion\r\n        $sourceTag = 'FALLBACK_1.4.1.1032'\r\n    }\r\n\r\n    $downloadUri = Assert-VoidtoolsHttpsUrl -Url $downloadUrl\r\n    $expectedZipName = [System.IO.Path]::GetFileName($downloadUri.AbsolutePath)\r\n\r\n    if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }\r\n    try {\r\n        Invoke-WebRequest -Uri $downloadUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 120\r\n        if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf) -or (Get-Item -LiteralPath $zipPath).Length -lt 100KB) {\r\n            throw 'Everything ZIP 下载失败或文件大小异常。'\r\n        }\r\n\r\n        # 官网 HTTPS 源 + 官方 SHA-256 哈希核验\r\n        $officialInfo = Get-OfficialEverythingSha256Info -Version $targetVersion -ZipFileName $expectedZipName -ArchTag $archTag\r\n        $actualZipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToUpperInvariant()\r\n        if (-not [string]::Equals($actualZipHash, $officialInfo.ZipSha256, [StringComparison]::OrdinalIgnoreCase)) {\r\n            throw \"Everything 安装包 SHA-256 校验未通过，拒绝认定为官方可信版本！`r`n官方值：$($officialInfo.ZipSha256)`r`n实际值：$actualZipHash\"\r\n        }\r\n\r\n        if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }\r\n        New-Item -ItemType Directory -Path $stageDir -Force | Out-Null\r\n        Expand-Archive -LiteralPath $zipPath -DestinationPath $stageDir -Force\r\n\r\n        $stagedExe = Join-Path $stageDir 'Everything.exe'\r\n        if (-not (Test-PortableExe $stagedExe)) {\r\n            throw 'Everything ZIP 解压后未找到有效的 Everything.exe，拒绝认定为官方可信版本。'\r\n        }\r\n\r\n        # 若官网 .sha256 包含对应架构的 Everything.exe 哈希，则进行二次核验\r\n        if (-not [string]::IsNullOrWhiteSpace($officialInfo.ExeSha256)) {\r\n            $actualExeHash = (Get-FileHash -LiteralPath $stagedExe -Algorithm SHA256).Hash.ToUpperInvariant()\r\n            if (-not [string]::Equals($actualExeHash, $officialInfo.ExeSha256, [StringComparison]::OrdinalIgnoreCase)) {\r\n                throw \"解压后的 Everything.exe SHA-256 校验未通过，拒绝认定为官方可信版本！`r`n官方值：$($officialInfo.ExeSha256)`r`n实际值：$actualExeHash\"\r\n            }\r\n        }\r\n\r\n        # 若存在数字签名，校验签名状态必须有效\r\n        $sig = Get-AuthenticodeSignature -LiteralPath $stagedExe -ErrorAction SilentlyContinue\r\n        if ($null -ne $sig -and [string]$sig.Status -ne 'NotSigned' -and [string]$sig.Status -ne 'Valid') {\r\n            throw \"Everything.exe 数字签名校验异常（状态：$($sig.Status)），拒绝认定为官方可信版本。\"\r\n        }\r\n\r\n        Get-ChildItem -LiteralPath $stageDir -Force | ForEach-Object {\r\n            Copy-Item -LiteralPath $_.FullName -Destination $destDir -Recurse -Force\r\n        }\r\n        if (-not (Test-PortableExe $exePath)) { throw 'Everything.exe 写入正式目录后验证失败。' }\r\n    }\r\n    finally {\r\n        if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue }\r\n        if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue }\r\n    }\r\n}\r\n\r\nif (-not (Test-PortableExe $exePath)) { throw 'Everything.exe 不存在或不是有效的 PE 可执行文件。' }\r\n\r\n$running = Get-Process -Name 'Everything' -ErrorAction SilentlyContinue | Select-Object -First 1\r\nif (-not $running) {\r\n    $started = Start-Process -FilePath $exePath -ArgumentList '-startup' -Verb RunAs -PassThru\r\n    $ready = $false\r\n    for ($i = 0; $i -lt 15; $i++) {\r\n        Start-Sleep -Seconds 1\r\n        $running = Get-Process -Name 'Everything' -ErrorAction SilentlyContinue | Select-Object -First 1\r\n        if ($running) { $ready = $true; break }\r\n        try { $started.Refresh() } catch { }\r\n        if ($started.HasExited) {\r\n            throw 'Everything 启动后立即退出；请检查 UAC 是否取消或程序是否被系统拦截。'\r\n        }\r\n    }\r\n    if (-not $ready) { throw '等待 Everything 进程启动超时（15 秒）。' }\r\n    Start-Sleep -Seconds 4\r\n}\r\n\r\n[Console]::Out.WriteLine($sourceTag)"
+                                },
+                                "type": {
+                                  "VarKey": null,
+                                  "Value": "PS"
+                                },
+                                "encoding": {
+                                  "VarKey": null,
+                                  "Value": "default"
+                                },
+                                "outputEncoding": {
+                                  "VarKey": null,
+                                  "Value": "oem"
+                                },
+                                "workingDir": {
+                                  "VarKey": null,
+                                  "Value": ""
+                                },
+                                "scriptParams": {
+                                  "VarKey": null,
+                                  "Value": ""
+                                },
+                                "runAsAdmin": {
+                                  "VarKey": null,
+                                  "Value": "0"
+                                },
+                                "waitToExit": {
+                                  "VarKey": null,
+                                  "Value": "1"
+                                }
+                              },
+                              "OutputParams": {
+                                "stdout": null,
+                                "stdoutOnly": "consoleOutput",
+                                "stderr": null
+                              },
+                              "IfSteps": null,
+                              "ElseSteps": null,
+                              "Note": "官网下载 Everything 最新便携版并运行（官网 HTTPS 源 + 官方 SHA-256 哈希核验 ）",
+                              "Disabled": false,
+                              "Collapsed": false,
+                              "DelayMs": 0
+                            },
+                            {
+                              "StepRunnerKey": "sys:notify",
+                              "InputParams": {
+                                "type": {
+                                  "VarKey": null,
+                                  "Value": "Success"
+                                },
+                                "msg": {
+                                  "VarKey": null,
+                                  "Value": "$= ({consoleOutput} ?? \"\").Contains(\"EXISTING_VALID\") ? \"Everything 本地已有程序已通过文件验证，现已启动。\" : (({consoleOutput} ?? \"\").Contains(\"FALLBACK\") ? \"Everything 已下载并验证：官网解析失败，使用固定兜底稳定版 1.4.1.1032。\" : \"Everything 已下载并验证：使用官网当前最新 1.4 稳定版 x64 便携版。\")"
+                                },
+                                "maxLines": {
+                                  "VarKey": null,
+                                  "Value": "0"
+                                },
+                                "style": {
+                                  "VarKey": null,
+                                  "Value": "Default"
+                                },
+                                "clickAction": {
+                                  "VarKey": null,
+                                  "Value": ""
+                                }
+                              },
+                              "OutputParams": {},
+                              "IfSteps": null,
+                              "ElseSteps": null,
+                              "Note": "程序 文件状态验证提示",
+                              "Disabled": false,
+                              "Collapsed": false,
+                              "DelayMs": 0
+                            },
+                            {
+                              "StepRunnerKey": "sys:everythingsearch",
+                              "InputParams": {
+                                "search": {
+                                  "VarKey": null,
+                                  "Value": "file:notepad--.exe"
+                                },
+                                "folder": {
+                                  "VarKey": null,
+                                  "Value": ""
+                                },
+                                "ext": {
+                                  "VarKey": null,
+                                  "Value": "exe"
+                                },
+                                "matchWholeFilename": {
+                                  "VarKey": null,
+                                  "Value": "1"
+                                },
+                                "matchWholeWord": {
+                                  "VarKey": null,
+                                  "Value": "0"
+                                },
+                                "matchPath": {
+                                  "VarKey": null,
+                                  "Value": "0"
+                                },
+                                "matchCase": {
+                                  "VarKey": null,
+                                  "Value": "0"
+                                },
+                                "useRegex": {
+                                  "VarKey": null,
+                                  "Value": "0"
+                                },
+                                "maxCount": {
+                                  "VarKey": null,
+                                  "Value": "1"
+                                },
+                                "sort": {
+                                  "VarKey": null,
+                                  "Value": "1"
+                                },
+                                "stopIfFail": {
+                                  "VarKey": null,
+                                  "Value": "0"
+                                }
+                              },
+                              "OutputParams": {
+                                "isSuccess": "evOk",
+                                "pathList": "searchResults",
+                                "resultCount": null,
+                                "rawResult": null,
+                                "errMessage": null
+                              },
+                              "IfSteps": null,
+                              "ElseSteps": null,
+                              "Note": "",
+                              "Disabled": false,
+                              "Collapsed": false,
+                              "DelayMs": 0
+                            },
+                            {
+                              "StepRunnerKey": "sys:break",
+                              "InputParams": {},
+                              "OutputParams": {},
+                              "IfSteps": null,
+                              "ElseSteps": null,
+                              "Note": "",
+                              "Disabled": false,
+                              "Collapsed": false,
+                              "DelayMs": 0
+                            }
+                          ],
+                          "ElseSteps": [
+                            {
+                              "StepRunnerKey": "sys:if",
+                              "InputParams": {
+                                "condition": {
+                                  "VarKey": null,
+                                  "Value": "$={evBtn} == \"Select\""
+                                }
+                              },
+                              "OutputParams": {},
+                              "IfSteps": [
+                                {
+                                  "StepRunnerKey": "sys:selectFile",
+                                  "InputParams": {
+                                    "type": {
+                                      "VarKey": null,
+                                      "Value": "openFile"
+                                    },
+                                    "filter": {
+                                      "VarKey": null,
+                                      "Value": "Everything.exe|Everything.exe"
+                                    },
+                                    "defaultExt": {
+                                      "VarKey": null,
+                                      "Value": ".exe"
+                                    },
+                                    "initDir": {
+                                      "VarKey": null,
+                                      "Value": ""
+                                    },
+                                    "initFileName": {
+                                      "VarKey": null,
+                                      "Value": ""
+                                    },
+                                    "title": {
+                                      "VarKey": null,
+                                      "Value": "请选择 Everything.exe 主程序"
+                                    },
+                                    "topMost": {
+                                      "VarKey": null,
+                                      "Value": "1"
+                                    },
+                                    "stopIfFail": {
+                                      "VarKey": null,
+                                      "Value": "0"
+                                    }
+                                  },
+                                  "OutputParams": {
+                                    "isSuccess": null,
+                                    "path": "everythingPath",
+                                    "errMessage": null
+                                  },
+                                  "IfSteps": null,
+                                  "ElseSteps": null,
+                                  "Note": "选择 Everything.exe 主程序",
+                                  "Disabled": false,
+                                  "Collapsed": false,
+                                  "DelayMs": 0
+                                },
+                                {
+                                  "StepRunnerKey": "sys:if",
+                                  "InputParams": {
+                                    "condition": {
+                                      "VarKey": null,
+                                      "Value": "$=System.IO.File.Exists({everythingPath})"
+                                    }
+                                  },
+                                  "OutputParams": {},
+                                  "IfSteps": [
+                                    {
+                                      "StepRunnerKey": "sys:run",
+                                      "InputParams": {
+                                        "path": {
+                                          "VarKey": null,
+                                          "Value": "$${everythingPath}"
+                                        },
+                                        "arg": {
+                                          "VarKey": null,
+                                          "Value": "-startup"
+                                        },
+                                        "runas": {
+                                          "VarKey": null,
+                                          "Value": "true"
+                                        },
+                                        "activateWindowIfRunning": {
+                                          "VarKey": null,
+                                          "Value": "false"
+                                        },
+                                        "activateWindowHotkey": {
+                                          "VarKey": null,
+                                          "Value": ""
+                                        },
+                                        "alternativePath": {
+                                          "VarKey": null,
+                                          "Value": ""
+                                        },
+                                        "stopIfFail": {
+                                          "VarKey": null,
+                                          "Value": "0"
+                                        },
+                                        "setWorkingDir": {
+                                          "VarKey": null,
+                                          "Value": "1"
+                                        },
+                                        "windowStyle": {
+                                          "VarKey": null,
+                                          "Value": "0"
+                                        },
+                                        "waitInputIdle": {
+                                          "VarKey": null,
+                                          "Value": "false"
+                                        },
+                                        "waitExit": {
+                                          "VarKey": null,
+                                          "Value": "false"
+                                        },
+                                        "username": {
+                                          "VarKey": null,
+                                          "Value": ""
+                                        },
+                                        "password": {
+                                          "VarKey": null,
+                                          "Value": ""
+                                        },
+                                        "outputEncoding": {
+                                          "VarKey": null,
+                                          "Value": "oem"
+                                        },
+                                        "envVariables": {
+                                          "VarKey": null,
+                                          "Value": ""
+                                        }
+                                      },
+                                      "OutputParams": {
+                                        "isSuccess": null,
+                                        "pid": null,
+                                        "mainWinHandle": null,
+                                        "mainWinTitle": null,
+                                        "stdout": null,
+                                        "stdoutOnly": null,
+                                        "stderr": null,
+                                        "exitCode": null,
+                                        "errMessage": null
+                                      },
+                                      "IfSteps": null,
+                                      "ElseSteps": null,
+                                      "Note": "管理员身份运行 everthing",
+                                      "Disabled": false,
+                                      "Collapsed": false,
+                                      "DelayMs": 3000
+                                    },
+                                    {
+                                      "StepRunnerKey": "sys:everythingsearch",
+                                      "InputParams": {
+                                        "search": {
+                                          "VarKey": null,
+                                          "Value": "file:notepad--.exe"
+                                        },
+                                        "folder": {
+                                          "VarKey": null,
+                                          "Value": ""
+                                        },
+                                        "ext": {
+                                          "VarKey": null,
+                                          "Value": "exe"
+                                        },
+                                        "matchWholeFilename": {
+                                          "VarKey": null,
+                                          "Value": "1"
+                                        },
+                                        "matchWholeWord": {
+                                          "VarKey": null,
+                                          "Value": "0"
+                                        },
+                                        "matchPath": {
+                                          "VarKey": null,
+                                          "Value": "0"
+                                        },
+                                        "matchCase": {
+                                          "VarKey": null,
+                                          "Value": "0"
+                                        },
+                                        "useRegex": {
+                                          "VarKey": null,
+                                          "Value": "0"
+                                        },
+                                        "maxCount": {
+                                          "VarKey": null,
+                                          "Value": "1"
+                                        },
+                                        "sort": {
+                                          "VarKey": null,
+                                          "Value": "1"
+                                        },
+                                        "stopIfFail": {
+                                          "VarKey": null,
+                                          "Value": "0"
+                                        }
+                                      },
+                                      "OutputParams": {
+                                        "isSuccess": "evOk",
+                                        "pathList": "searchResults",
+                                        "resultCount": null,
+                                        "rawResult": null,
+                                        "errMessage": null
+                                      },
+                                      "IfSteps": null,
+                                      "ElseSteps": null,
+                                      "Note": "",
+                                      "Disabled": false,
+                                      "Collapsed": false,
+                                      "DelayMs": 0
+                                    },
+                                    {
+                                      "StepRunnerKey": "sys:if",
+                                      "InputParams": {
+                                        "condition": {
+                                          "VarKey": null,
+                                          "Value": "$= {evOk}"
+                                        }
+                                      },
+                                      "OutputParams": {},
+                                      "IfSteps": [
+                                        {
+                                          "StepRunnerKey": "sys:break",
+                                          "InputParams": {},
+                                          "OutputParams": {},
+                                          "IfSteps": null,
+                                          "ElseSteps": null,
+                                          "Note": "",
+                                          "Disabled": false,
+                                          "Collapsed": false,
+                                          "DelayMs": 0
+                                        }
+                                      ],
+                                      "ElseSteps": null,
+                                      "Note": "仅当 Everything 搜索已就绪时跳出循环",
+                                      "Disabled": false,
+                                      "Collapsed": false,
+                                      "DelayMs": 0
+                                    }
+                                  ],
+                                  "ElseSteps": [],
+                                  "Note": "Everything 搜索软件 存在",
+                                  "Disabled": false,
+                                  "Collapsed": false,
+                                  "DelayMs": 0
+                                }
+                              ],
+                              "ElseSteps": [
+                                {
+                                  "StepRunnerKey": "sys:stop",
+                                  "InputParams": {
+                                    "method": {
+                                      "VarKey": null,
+                                      "Value": "default"
+                                    },
+                                    "isError": {
+                                      "VarKey": null,
+                                      "Value": "0"
+                                    },
+                                    "showMessage": {
+                                      "VarKey": null,
+                                      "Value": ""
+                                    }
+                                  },
+                                  "OutputParams": {},
+                                  "IfSteps": null,
+                                  "ElseSteps": null,
+                                  "Note": "用户选择退出或关闭提示框时停止动作",
+                                  "Disabled": false,
+                                  "Collapsed": false,
+                                  "DelayMs": 0
+                                }
+                              ],
+                              "Note": "选择 Select “已有程序-手动选择”",
+                              "Disabled": false,
+                              "Collapsed": false,
+                              "DelayMs": 0
+                            }
+                          ],
+                          "Note": "选择 Yes \"是\"  ",
+                          "Disabled": false,
+                          "Collapsed": false,
+                          "DelayMs": 0
+                        }
+                      ],
+                      "Note": "Everything 程序 路径 不为空 且 文件存在",
+                      "Disabled": false,
+                      "Collapsed": false,
+                      "DelayMs": 0
+                    }
+                  ],
+                  "ElseSteps": [
+                    {
+                      "StepRunnerKey": "sys:break",
+                      "InputParams": {},
+                      "OutputParams": {},
+                      "IfSteps": null,
+                      "ElseSteps": null,
+                      "Note": "",
+                      "Disabled": false,
+                      "Collapsed": false,
+                      "DelayMs": 0
+                    }
+                  ],
+                  "Note": "Everything 后台 未运行",
+                  "Disabled": false,
+                  "Collapsed": false,
+                  "DelayMs": 0
+                }
+              ],
+              "ElseSteps": [],
+              "Note": "Everything 程序 路径 不为空 且 文件存在时，中止循环",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            },
+            {
+              "StepRunnerKey": "sys:if",
+              "InputParams": {
+                "condition": {
+                  "VarKey": null,
+                  "Value": "$={searchResults} != null"
+                }
+              },
+              "OutputParams": {},
+              "IfSteps": [
+                {
+                  "StepRunnerKey": "sys:if",
+                  "InputParams": {
+                    "condition": {
+                      "VarKey": null,
+                      "Value": "$={searchResults} != null"
+                    }
+                  },
+                  "OutputParams": {},
+                  "IfSteps": [
+                    {
+                      "StepRunnerKey": "sys:if",
+                      "InputParams": {
+                        "condition": {
+                          "VarKey": null,
+                          "Value": "$={searchResults}.Count > 0"
+                        }
+                      },
+                      "OutputParams": {},
+                      "IfSteps": [
+                        {
+                          "StepRunnerKey": "sys:assign",
+                          "InputParams": {
+                            "input": {
+                              "VarKey": null,
+                              "Value": "$={searchResults}.FirstOrDefault(p => System.IO.File.Exists(p)) ?? \"\""
+                            }
+                          },
+                          "OutputParams": {
+                            "output": "设置_程序路径",
+                            "isSuccess": null,
+                            "errMessage": null
+                          },
+                          "IfSteps": null,
+                          "ElseSteps": null,
+                          "Note": "从 Everything 返回的列表变量中安全提取首个有效路径",
+                          "Disabled": false,
+                          "Collapsed": false,
+                          "DelayMs": 0
+                        }
+                      ],
+                      "ElseSteps": [],
+                      "Note": "存在搜索结果时读取首个路径",
+                      "Disabled": false,
+                      "Collapsed": false,
+                      "DelayMs": 0
+                    }
+                  ],
+                  "ElseSteps": [],
+                  "Note": "先检查搜索结果列表是否初始化",
+                  "Disabled": false,
+                  "Collapsed": false,
+                  "DelayMs": 0
+                }
+              ],
+              "ElseSteps": [],
+              "Note": "安全读取 Everything 搜索结果",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            }
+          ],
+          "ElseSteps": [],
+          "Note": "仅当常见路径未找到时才调用 Everything 搜索",
+          "Disabled": false,
+          "Collapsed": false,
+          "DelayMs": 0
+        },
+        {
+          "StepRunnerKey": "sys:if",
+          "InputParams": {
+            "condition": {
+              "VarKey": null,
+              "Value": "$=String.IsNullOrEmpty({设置_程序路径})"
+            }
+          },
+          "OutputParams": {},
+          "IfSteps": [
+            {
+              "StepRunnerKey": "sys:assign",
+              "InputParams": {
+                "input": {
+                  "VarKey": null,
+                  "Value": "$=System.IO.Directory.CreateDirectory(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), \"Quicker\\NotepadMM_Portable\")).FullName"
+                },
+                "stopIfFail": {
+                  "VarKey": null,
+                  "Value": "1"
+                }
+              },
+              "OutputParams": {
+                "isSuccess": null,
+                "output": "extractFolder",
+                "errMessage": null
+              },
+              "IfSteps": null,
+              "ElseSteps": null,
+              "Note": "在 LocalAppData Quicker 下创建持久化便携版下载与解压目录",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            },
+            {
+              "StepRunnerKey": "sys:runScript",
+              "InputParams": {
+                "script": {
+                  "VarKey": null,
+                  "Value": "$ErrorActionPreference = 'Stop'\n$ProgressPreference = 'SilentlyContinue'\ntry {\n    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12\n    $destDir = Join-Path $env:LOCALAPPDATA 'Quicker\\NotepadMM_Portable'\n    if (-not (Test-Path -LiteralPath $destDir -PathType Container)) {\n        New-Item -ItemType Directory -Path $destDir -Force | Out-Null\n    }\n    $zipPath = Join-Path $destDir 'Notepad--_win10_portable.zip'\n    $repo = 'https://github.com/cxasm/notepad--'\n    $headers = @{ 'User-Agent' = 'Quicker-NotepadMM-Action/1.0' }\n\n    # 通过 GitHub 网页重定向识别最新版本标签，规避 REST API 速率限制\n    $latestPage = Invoke-WebRequest -Uri ($repo + '/releases/latest') -Headers $headers -Method Get -TimeoutSec 45 -MaximumRedirection 10 -UseBasicParsing\n    $finalUrl = [string]$latestPage.BaseResponse.ResponseUri.AbsoluteUri\n    if ([string]::IsNullOrWhiteSpace($finalUrl)) {\n        throw '无法读取 GitHub 最新发布页的最终跳转地址。'\n    }\n    $tagMatch = [regex]::Match($finalUrl, '/releases/tag/(?<tag>[^/?#]+)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)\n    if (-not $tagMatch.Success) {\n        throw \"无法从 GitHub 最新发布页识别版本标签。最终地址：$finalUrl\"\n    }\n    $tag = [Uri]::UnescapeDataString($tagMatch.Groups['tag'].Value)\n\n    # 读取官方 expanded_assets 页面并定位 win10 便携版 ZIP 链接\n    $assetsUrl = $repo + '/releases/expanded_assets/' + [Uri]::EscapeDataString($tag)\n    $assetsPage = Invoke-WebRequest -Uri $assetsUrl -Headers $headers -Method Get -TimeoutSec 45 -MaximumRedirection 10 -UseBasicParsing\n    $html = [string]$assetsPage.Content\n    if ([string]::IsNullOrWhiteSpace($html)) { throw \"GitHub 发布页没有返回资产内容（版本：$tag）。\" }\n\n    $assetPattern = '(?i)href=[\"''](?<path>/cxasm/notepad--/releases/download/[^\"''?#]+/Notepad--[^/\"''?#]*-win10-portable\\.zip)(?:\\?[^\"'']*)?[\"'']'\n    $assetMatches = [regex]::Matches($html, $assetPattern)\n    if ($assetMatches.Count -eq 0) {\n        throw \"官方最新发布 $tag 中没有找到名称符合 Notepad--*-win10-portable.zip 的 ZIP 资产。为避免下载错误架构或其他格式，已停止。\"\n    }\n    $assetPath = [System.Net.WebUtility]::HtmlDecode($assetMatches[0].Groups['path'].Value)\n    $uri = [Uri]::new('https://github.com' + $assetPath)\n    if ($uri.Scheme -ne 'https' -or $uri.Host -ne 'github.com' -or\n        $uri.AbsolutePath -notmatch '^/cxasm/notepad--/releases/download/[^/]+/Notepad--[^/]*-win10-portable\\.zip$') {\n        throw \"解析出的下载地址不符合 Notepad-- 官方便携版 ZIP 规则：$($uri.AbsoluteUri)\"\n    }\n\n    if (Test-Path -LiteralPath $zipPath -PathType Leaf) {\n        Remove-Item -LiteralPath $zipPath -Force\n    }\n    Invoke-WebRequest -Uri $uri -Headers $headers -OutFile $zipPath -Method Get -TimeoutSec 240 -MaximumRedirection 10 -UseBasicParsing\n\n    if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf)) { throw '下载请求结束，但未生成 ZIP 文件。' }\n    $file = Get-Item -LiteralPath $zipPath -ErrorAction Stop\n    if ($file.Length -lt 100KB) { throw \"下载文件过小（$($file.Length) 字节），可能是错误页面而不是 ZIP。\" }\n    $stream = [IO.File]::OpenRead($zipPath)\n    try {\n        $b1 = $stream.ReadByte(); $b2 = $stream.ReadByte()\n        if ($b1 -ne 0x50 -or $b2 -ne 0x4B) { throw '下载内容不是有效 ZIP 文件（文件头不匹配）。' }\n    }\n    finally { $stream.Dispose() }\n\n    # 官网 HTTPS 源 + 官方 SHA-256 哈希核验\n    $assetFileName = [System.IO.Path]::GetFileName($uri.AbsolutePath)\n    $officialHash = $null\n    $shaPattern = [regex]::Escape($assetFileName) + '[\\s\\S]{0,800}?sha256:([0-9a-fA-F]{64})'\n    if ($html -match $shaPattern) {\n        $officialHash = $matches[1].ToUpperInvariant()\n    }\n\n    if ([string]::IsNullOrWhiteSpace($officialHash)) {\n        if (Test-Path -LiteralPath $zipPath -PathType Leaf) {\n            Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue\n        }\n        throw \"未能在 Notepad-- 官方发布页获取到 $assetFileName 的 SHA-256 校验值，拒绝将安装包认定为官方可信版本。\"\n    }\n\n    $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToUpperInvariant()\n    if (-not [string]::Equals($actualHash, $officialHash, [StringComparison]::OrdinalIgnoreCase)) {\n        if (Test-Path -LiteralPath $zipPath -PathType Leaf) {\n            Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue\n        }\n        throw \"拒绝将安装包认定为官方可信版本：SHA-256 校验未通过（文件可能已被篡改）。官方值：$officialHash；实际值：$actualHash\"\n    }\n\n    [Console]::Out.WriteLine($zipPath)\n}\ncatch {\n    if ($zipPath -and (Test-Path -LiteralPath $zipPath -PathType Leaf)) {\n        Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue\n    }\n    $errText = ($_ | Out-String).Trim()\n    [Console]::Error.WriteLine($errText)\n    try {\n        Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue\n        [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, \"Notepad-- 安装包校验失败\", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null\n    } catch {}\n}"
+                },
+                "type": {
+                  "VarKey": null,
+                  "Value": "PS"
+                },
+                "encoding": {
+                  "VarKey": null,
+                  "Value": "default"
+                },
+                "outputEncoding": {
+                  "VarKey": null,
+                  "Value": "utf8"
+                },
+                "workingDir": {
+                  "VarKey": null,
+                  "Value": ""
+                },
+                "scriptParams": {
+                  "VarKey": null,
+                  "Value": ""
+                },
+                "runAsAdmin": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "waitToExit": {
+                  "VarKey": null,
+                  "Value": "1"
+                }
+              },
+              "OutputParams": {
+                "stdout": "archivePath",
+                "stdoutOnly": null,
+                "stderr": "releaseApiError"
+              },
+              "IfSteps": null,
+              "ElseSteps": null,
+              "Note": "不调用 GitHub REST API：通过官方 releases/latest 网页重定向识别版本，再从官方 expanded_assets 页面提取 win10 便携 ZIP 并直接下载，规避 API 速率限制。官网 HTTPS 源 + 官方 SHA-256 哈希核验 ",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            },
+            {
+              "StepRunnerKey": "sys:if",
+              "InputParams": {
+                "condition": {
+                  "VarKey": null,
+                  "Value": "$=System.IO.File.Exists({archivePath}) == false"
+                }
+              },
+              "OutputParams": {},
+              "IfSteps": [
+                {
+                  "StepRunnerKey": "sys:stop",
+                  "InputParams": {
+                    "method": {
+                      "VarKey": null,
+                      "Value": "default"
+                    },
+                    "isError": {
+                      "VarKey": null,
+                      "Value": "1"
+                    },
+                    "return": {
+                      "VarKey": null,
+                      "Value": ""
+                    },
+                    "showMessage": {
+                      "VarKey": null,
+                      "Value": "$=\"无法获取或下载 Notepad-- 官方 win10 便携版 ZIP。\" + Environment.NewLine + \"诊断信息：\" + (String.IsNullOrWhiteSpace({releaseApiError}) ? \"PowerShell 未返回详细错误。\" : {releaseApiError}) + Environment.NewLine + \"已停止动作，没有使用旧版本兜底。\""
+                    }
+                  },
+                  "OutputParams": {},
+                  "IfSteps": null,
+                  "ElseSteps": null,
+                  "Note": "API 请求、资产验证或 ZIP 下载失败时显示 PowerShell 诊断信息并停止",
+                  "Disabled": false,
+                  "Collapsed": false,
+                  "DelayMs": 0
+                }
+              ],
+              "ElseSteps": [],
+              "Note": "官方最新发布页未提供符合 x64 ZIP 命名规则的资产时，显示网页解析或下载诊断信息并停止",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            },
+            {
+              "StepRunnerKey": "sys:runScript",
+              "InputParams": {
+                "script": {
+                  "VarKey": null,
+                  "Value": "$ErrorActionPreference = 'Stop'\n$dir = Join-Path $env:LOCALAPPDATA 'Quicker\\NotepadMM_Portable'\nif (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }\nGet-ChildItem -LiteralPath $dir -Force -ErrorAction Stop | Where-Object { $_.Name -ne 'Notepad--_win10_portable.zip' } | Remove-Item -Recurse -Force -ErrorAction Stop"
+                },
+                "type": {
+                  "VarKey": null,
+                  "Value": "PS"
+                },
+                "encoding": {
+                  "VarKey": null,
+                  "Value": "default"
+                },
+                "outputEncoding": {
+                  "VarKey": null,
+                  "Value": "oem"
+                },
+                "workingDir": {
+                  "VarKey": null,
+                  "Value": ""
+                },
+                "scriptParams": {
+                  "VarKey": null,
+                  "Value": ""
+                },
+                "runAsAdmin": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "waitToExit": {
+                  "VarKey": null,
+                  "Value": "1"
+                }
+              },
+              "OutputParams": {
+                "stdout": "consoleOutput",
+                "stdoutOnly": null,
+                "stderr": null
+              },
+              "IfSteps": null,
+              "ElseSteps": null,
+              "Note": "解压前清理上次残留文件和子目录，避免误识别旧版 Notepad--.exe",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            },
+            {
+              "StepRunnerKey": "sys:runScript",
+              "InputParams": {
+                "script": {
+                  "VarKey": null,
+                  "Value": "$ErrorActionPreference = 'Stop'\n$ProgressPreference = 'SilentlyContinue'\n$archivePath = Join-Path (Join-Path $env:LOCALAPPDATA 'Quicker\\NotepadMM_Portable') 'Notepad--_win10_portable.zip'\n$extractFolder = Join-Path $env:LOCALAPPDATA 'Quicker\\NotepadMM_Portable'\n$stageDir = Join-Path $extractFolder '_ndd_extract_stage'\ntry {\n    if ([string]::IsNullOrWhiteSpace($archivePath)) { throw '没有收到 ZIP 文件路径参数（archivePath 为空）。' }\n    if (-not (Test-Path -LiteralPath $archivePath -PathType Leaf)) { throw \"ZIP 文件不存在：$archivePath\" }\n    $zipItem = Get-Item -LiteralPath $archivePath -ErrorAction Stop\n    if ($zipItem.Length -lt 100KB) { throw \"ZIP 文件大小异常：$($zipItem.Length) 字节。\" }\n    if (-not (Test-Path -LiteralPath $extractFolder -PathType Container)) {\n        New-Item -ItemType Directory -Path $extractFolder -Force | Out-Null\n    }\n\n    # 先用 ZIP 中央目录确认确实包含主程序，避免把网页错误页或错误资产当作便携包。\n    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop\n    $zip = [System.IO.Compression.ZipFile]::OpenRead($archivePath)\n    try {\n        $entry = $zip.Entries | Where-Object { (($_.FullName -replace '\\\\','/').TrimStart('/')) -match '(^|/)notepad--\\.exe$' } | Select-Object -First 1\n        if (-not $entry) {\n            $sample = ($zip.Entries | Select-Object -First 12 -ExpandProperty FullName) -join '; '\n            throw \"ZIP 内部没有找到 Notepad--.exe。压缩包条目数：$($zip.Entries.Count)。前几个条目：$sample\"\n        }\n        if ($zip.Entries.Count -lt 2) { throw \"ZIP 内容异常，条目数量只有 $($zip.Entries.Count)。\" }\n    }\n    finally { $zip.Dispose() }\n\n    # 在独立暂存目录解压，避免 ZIP 文件与解压内容混在一起。\n    if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }\n    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null\n    Expand-Archive -LiteralPath $archivePath -DestinationPath $stageDir -Force -ErrorAction Stop\n    $stagedExe = Get-ChildItem -LiteralPath $stageDir -Filter 'Notepad--.exe' -File -Recurse -ErrorAction Stop | Select-Object -First 1\n    if (-not $stagedExe) { throw \"ZIP 中央目录有 Notepad--.exe 条目，但解压后未找到该文件。暂存目录：$stageDir\" }\n    if ($stagedExe.Length -lt 100KB) { throw \"ZIP 中的 Notepad--.exe 文件大小异常：$($stagedExe.Length) 字节。\" }\n\n    # 正式目录只保留 ZIP 与本次解压内容，清理旧版本残留。\n    Get-ChildItem -LiteralPath $extractFolder -Force -ErrorAction Stop |\n        Where-Object { $_.Name -notin @('Notepad--_win10_portable.zip','_ndd_extract_stage') } |\n        Remove-Item -Recurse -Force -ErrorAction Stop\n    Get-ChildItem -LiteralPath $stageDir -Force -ErrorAction Stop | ForEach-Object {\n        Move-Item -LiteralPath $_.FullName -Destination $extractFolder -Force -ErrorAction Stop\n    }\n    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue\n\n    $exe = Get-ChildItem -LiteralPath $extractFolder -Filter 'Notepad--.exe' -File -Recurse -ErrorAction Stop | Select-Object -First 1\n    if (-not $exe) { throw \"解压步骤执行结束，但最终目录中未找到 Notepad--.exe。目录：$extractFolder\" }\n    if ($exe.Length -lt 100KB) { throw \"解压后的 Notepad--.exe 文件大小异常：$($exe.Length) 字节。路径：$($exe.FullName)\" }\n    [Console]::Out.WriteLine($exe.FullName)\n}\ncatch {\n    [Console]::Error.WriteLine(($_ | Out-String).Trim())\n    exit 1\n}\nfinally {\n    if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue }\n}"
+                },
+                "type": {
+                  "VarKey": null,
+                  "Value": "PS"
+                },
+                "encoding": {
+                  "VarKey": null,
+                  "Value": "default"
+                },
+                "outputEncoding": {
+                  "VarKey": null,
+                  "Value": "utf8"
+                },
+                "workingDir": {
+                  "VarKey": null,
+                  "Value": ""
+                },
+                "scriptParams": {
+                  "VarKey": null,
+                  "Value": ""
+                },
+                "runAsAdmin": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "waitToExit": {
+                  "VarKey": null,
+                  "Value": "1"
+                }
+              },
+              "OutputParams": {
+                "stdout": null,
+                "stdoutOnly": "设置_程序路径",
+                "stderr": "tarError"
+              },
+              "IfSteps": null,
+              "ElseSteps": null,
+              "Note": "使用 Expand-Archive 在独立暂存目录解压；先验证 ZIP 内部确有 Notepad--.exe，再验证解压后的真实文件并返回路径。",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            },
+            {
+              "StepRunnerKey": "sys:notify",
+              "InputParams": {
+                "type": {
+                  "VarKey": null,
+                  "Value": "Success"
+                },
+                "msg": {
+                  "VarKey": null,
+                  "Value": "已成功下载并解压程序 Notepad--"
+                },
+                "maxLines": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "style": {
+                  "VarKey": null,
+                  "Value": "Default"
+                },
+                "clickAction": {
+                  "VarKey": null,
+                  "Value": ""
+                }
+              },
+              "OutputParams": {},
+              "IfSteps": null,
+              "ElseSteps": null,
+              "Note": "",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            },
+            {
+              "StepRunnerKey": "sys:if",
+              "InputParams": {
+                "condition": {
+                  "VarKey": null,
+                  "Value": "$=String.IsNullOrEmpty({设置_程序路径})"
+                }
+              },
+              "OutputParams": {},
+              "IfSteps": [
+                {
+                  "StepRunnerKey": "sys:stop",
+                  "InputParams": {
+                    "method": {
+                      "VarKey": null,
+                      "Value": "default"
+                    },
+                    "isError": {
+                      "VarKey": null,
+                      "Value": "1"
+                    },
+                    "return": {
+                      "VarKey": null,
+                      "Value": ""
+                    },
+                    "showMessage": {
+                      "VarKey": null,
+                      "Value": "$=\"Notepad-- 便携版解压或定位失败。\" + Environment.NewLine + \"ZIP：\" + {archivePath} + Environment.NewLine + \"解压目录：\" + System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), \"Quicker\\NotepadMM_Portable\") + Environment.NewLine + \"PowerShell 诊断：\" + {tarError}"
+                    }
+                  },
+                  "OutputParams": {},
+                  "IfSteps": null,
+                  "ElseSteps": null,
+                  "Note": "解压或定位失败时显示实际 PowerShell 异常，避免误报为 ZIP 不完整。",
+                  "Disabled": false,
+                  "Collapsed": false,
+                  "DelayMs": 0
+                }
+              ],
+              "ElseSteps": [],
+              "Note": "检查是否成功定位 Notepad-- 主程序",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            },
+            {
+              "StepRunnerKey": "sys:runScript",
+              "InputParams": {
+                "script": {
+                  "VarKey": null,
+                  "Value": "$dir = Join-Path $env:LOCALAPPDATA 'Quicker\\NotepadMM_Portable'\nforeach ($name in @('Notepad--_win10_portable.zip', 'latest_release.json')) {\n    $p = Join-Path $dir $name\n    if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }\n}"
+                },
+                "type": {
+                  "VarKey": null,
+                  "Value": "PS"
+                },
+                "encoding": {
+                  "VarKey": null,
+                  "Value": "default"
+                },
+                "outputEncoding": {
+                  "VarKey": null,
+                  "Value": "oem"
+                },
+                "workingDir": {
+                  "VarKey": null,
+                  "Value": ""
+                },
+                "scriptParams": {
+                  "VarKey": null,
+                  "Value": ""
+                },
+                "runAsAdmin": {
+                  "VarKey": null,
+                  "Value": "0"
+                },
+                "waitToExit": {
+                  "VarKey": null,
+                  "Value": "0"
+                }
+              },
+              "OutputParams": {
+                "stdout": "consoleOutput",
+                "stdoutOnly": null,
+                "stderr": null
+              },
+              "IfSteps": null,
+              "ElseSteps": null,
+              "Note": "异步清理临时下载的压缩包与版本元数据 JSON",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            }
+          ],
+          "ElseSteps": [],
+          "Note": "",
+          "Disabled": false,
+          "Collapsed": false,
+          "DelayMs": 0
+        }
+      ],
+      "ElseSteps": [],
+      "Note": "仅当已保存的 Notepad-- 路径不存在时，才运行 Everything 搜索并在需要时下载；有效路径直接复用",
+      "Disabled": false,
+      "Collapsed": false,
+      "DelayMs": 0
+    },
+    {
+      "StepRunnerKey": "sys:if",
+      "InputParams": {
+        "condition": {
+          "VarKey": null,
+          "Value": "$={files} != null && {files}.Any()"
+        }
+      },
+      "OutputParams": {},
+      "IfSteps": [
+        {
+          "StepRunnerKey": "sys:assign",
+          "InputParams": {
+            "input": {
+              "VarKey": null,
+              "Value": "$=String.Join(\" \", {files}.Select(f => \"\\\"\" + f + \"\\\"\"))"
+            }
+          },
+          "OutputParams": {
+            "output": "text",
+            "isSuccess": null,
+            "errMessage": null
+          },
+          "IfSteps": null,
+          "ElseSteps": null,
+          "Note": "为每个文件路径安全添加双引号并用空格拼接",
+          "Disabled": false,
+          "Collapsed": false,
+          "DelayMs": 0
+        },
+        {
+          "StepRunnerKey": "sys:run",
+          "InputParams": {
+            "path": {
+              "VarKey": "设置_程序路径",
+              "Value": null
+            },
+            "arg": {
+              "VarKey": "text",
+              "Value": null
+            },
+            "runas": {
+              "VarKey": null,
+              "Value": "false"
+            },
+            "activateWindowIfRunning": {
+              "VarKey": null,
+              "Value": "false"
+            },
+            "activateWindowHotkey": {
+              "VarKey": null,
+              "Value": ""
+            },
+            "alternativePath": {
+              "VarKey": null,
+              "Value": ""
+            },
+            "stopIfFail": {
+              "VarKey": null,
+              "Value": "1"
+            },
+            "setWorkingDir": {
+              "VarKey": null,
+              "Value": "1"
+            },
+            "windowStyle": {
+              "VarKey": null,
+              "Value": "0"
+            },
+            "waitInputIdle": {
+              "VarKey": null,
+              "Value": "false"
+            },
+            "waitExit": {
+              "VarKey": null,
+              "Value": "false"
+            },
+            "username": {
+              "VarKey": null,
+              "Value": ""
+            },
+            "password": {
+              "VarKey": null,
+              "Value": ""
+            },
+            "outputEncoding": {
+              "VarKey": null,
+              "Value": "oem"
+            },
+            "envVariables": {
+              "VarKey": null,
+              "Value": ""
+            }
+          },
+          "OutputParams": {
+            "isSuccess": null,
+            "pid": null,
+            "mainWinHandle": null,
+            "mainWinTitle": null,
+            "stdout": null,
+            "stdoutOnly": null,
+            "stderr": null,
+            "exitCode": null,
+            "errMessage": null
+          },
+          "IfSteps": null,
+          "ElseSteps": null,
+          "Note": "",
+          "Disabled": false,
+          "Collapsed": false,
+          "DelayMs": 0
+        }
+      ],
+      "ElseSteps": [
+        {
+          "StepRunnerKey": "sys:run",
+          "InputParams": {
+            "path": {
+              "VarKey": "设置_程序路径",
+              "Value": null
+            },
+            "arg": {
+              "VarKey": null,
+              "Value": ""
+            },
+            "runas": {
+              "VarKey": null,
+              "Value": "false"
+            },
+            "activateWindowIfRunning": {
+              "VarKey": null,
+              "Value": "true"
+            },
+            "activateWindowHotkey": {
+              "VarKey": null,
+              "Value": ""
+            },
+            "alternativePath": {
+              "VarKey": null,
+              "Value": ""
+            },
+            "stopIfFail": {
+              "VarKey": null,
+              "Value": "1"
+            },
+            "setWorkingDir": {
+              "VarKey": null,
+              "Value": "1"
+            },
+            "windowStyle": {
+              "VarKey": null,
+              "Value": "0"
+            },
+            "waitInputIdle": {
+              "VarKey": null,
+              "Value": "true"
+            },
+            "waitExit": {
+              "VarKey": null,
+              "Value": "false"
+            },
+            "username": {
+              "VarKey": null,
+              "Value": ""
+            },
+            "password": {
+              "VarKey": null,
+              "Value": ""
+            },
+            "outputEncoding": {
+              "VarKey": null,
+              "Value": "oem"
+            },
+            "envVariables": {
+              "VarKey": null,
+              "Value": ""
+            }
+          },
+          "OutputParams": {
+            "isSuccess": null,
+            "pid": null,
+            "mainWinHandle": null,
+            "mainWinTitle": null,
+            "stdout": null,
+            "stdoutOnly": null,
+            "stderr": null,
+            "exitCode": null,
+            "errMessage": null
+          },
+          "IfSteps": null,
+          "ElseSteps": null,
+          "Note": "无文件需要打开时启动 Notepad-- 空白标签页",
+          "Disabled": false,
+          "Collapsed": false,
+          "DelayMs": 0
+        },
+        {
+          "StepRunnerKey": "sys:if",
+          "InputParams": {
+            "condition": {
+              "VarKey": null,
+              "Value": "$={textContent}.Length > 0"
+            }
+          },
+          "OutputParams": {},
+          "IfSteps": [
+            {
+              "StepRunnerKey": "sys:writeClipboard",
+              "InputParams": {
+                "type": {
+                  "VarKey": null,
+                  "Value": "auto"
+                },
+                "input": {
+                  "VarKey": "textContent",
+                  "Value": null
+                },
+                "successMsg": {
+                  "VarKey": null,
+                  "Value": ""
+                },
+                "stopIfFail": {
+                  "VarKey": null,
+                  "Value": "1"
+                }
+              },
+              "OutputParams": {
+                "isSuccess": null,
+                "errMessage": null
+              },
+              "IfSteps": null,
+              "ElseSteps": null,
+              "Note": "将选区或剪贴板文本放入剪贴板，准备粘贴到 Notepad--",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 0
+            },
+            {
+              "StepRunnerKey": "sys:keyInput",
+              "InputParams": {
+                "keys": {
+                  "VarKey": null,
+                  "Value": "{\"CtrlKeys\":[162],\"Keys\":[78]}"
+                },
+                "repeat": {
+                  "VarKey": null,
+                  "Value": "1"
+                },
+                "interval": {
+                  "VarKey": null,
+                  "Value": "1"
+                },
+                "holdMs": {
+                  "VarKey": null,
+                  "Value": "-1"
+                }
+              },
+              "OutputParams": {},
+              "IfSteps": null,
+              "ElseSteps": null,
+              "Note": "先新建空白标签页 (Ctrl+N)，避免覆盖已打开的文件内容",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 350
+            },
+            {
+              "StepRunnerKey": "sys:keyInput",
+              "InputParams": {
+                "keys": {
+                  "VarKey": null,
+                  "Value": "{\"CtrlKeys\":[162],\"Keys\":[86]}"
+                },
+                "repeat": {
+                  "VarKey": null,
+                  "Value": "1"
+                },
+                "interval": {
+                  "VarKey": null,
+                  "Value": "1"
+                },
+                "holdMs": {
+                  "VarKey": null,
+                  "Value": "-1"
+                }
+              },
+              "OutputParams": {},
+              "IfSteps": null,
+              "ElseSteps": null,
+              "Note": "将文字粘贴到 Notepad-- 新标签页",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 150
+            }
+          ],
+          "ElseSteps": [
+            {
+              "StepRunnerKey": "sys:keyInput",
+              "InputParams": {
+                "keys": {
+                  "VarKey": null,
+                  "Value": "{\"CtrlKeys\":[162],\"Keys\":[78]}"
+                },
+                "repeat": {
+                  "VarKey": null,
+                  "Value": "1"
+                },
+                "interval": {
+                  "VarKey": null,
+                  "Value": "1"
+                },
+                "holdMs": {
+                  "VarKey": null,
+                  "Value": "-1"
+                }
+              },
+              "OutputParams": {},
+              "IfSteps": null,
+              "ElseSteps": null,
+              "Note": "资源管理器空白处或无文本时新建空白标签页",
+              "Disabled": false,
+              "Collapsed": false,
+              "DelayMs": 350
+            }
+          ],
+          "Note": "非资源管理器且检测到选区或剪贴板文字时粘贴；否则仅新建空白标签页",
+          "Disabled": false,
+          "Collapsed": true,
+          "DelayMs": 0
+        }
+      ],
+      "Note": "有普通文件时按文件打开；资源管理器空白处开空白页；其他窗口粘贴选区或剪贴板",
+      "Disabled": false,
+      "Collapsed": true,
+      "DelayMs": 0
+    }
+  ]
+}
