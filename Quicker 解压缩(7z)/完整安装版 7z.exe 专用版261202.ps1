@@ -1,4 +1,4 @@
-# =========V20261211-LISTFILE-UTF8-CLEAN-FIX3=========
+# =========V20261223-异步检查更新_全界面美化版LISTFILE-UTF8-CLEAN-FIX3=========
 # 1. 移除 sys:writeFile 依赖，兼容更广的 Quicker 版本
 # 2. 合并压缩时使用 $env:TEMP 下的临时 UTF-8 列表文件 + 7-Zip @listfile.txt -scsUTF-8，支持海量散落文件
 # 3. 退出或异常时自动清理临时列表文件，修正 Label 插值语法与结果汇总分列错位
@@ -7,6 +7,97 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 $script:uiFont = New-Object System.Drawing.Font("Microsoft YaHei UI", 9.5)
+
+function Apply-ModernButtonStyle {
+    param(
+        [Parameter(Mandatory=$true)][System.Windows.Forms.Button]$Button,
+        [ValidateSet('Primary','Secondary','Danger')][string]$Variant = 'Secondary'
+    )
+    $Button.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $Button.UseVisualStyleBackColor = $false
+    $Button.Cursor = [System.Windows.Forms.Cursors]::Hand
+    if ($Variant -eq 'Primary') {
+        $Button.BackColor = [System.Drawing.Color]::FromArgb(0, 103, 192)
+        $Button.ForeColor = [System.Drawing.Color]::White
+        $Button.FlatAppearance.BorderSize = 0
+        $Button.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(0, 90, 168)
+        $Button.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(0, 78, 145)
+        try { $Button.Font = New-Object System.Drawing.Font($Button.Font, [System.Drawing.FontStyle]::Bold) } catch {}
+    } elseif ($Variant -eq 'Danger') {
+        $Button.BackColor = [System.Drawing.Color]::White
+        $Button.ForeColor = [System.Drawing.Color]::FromArgb(185, 28, 28)
+        $Button.FlatAppearance.BorderSize = 1
+        $Button.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(248, 180, 180)
+        $Button.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(254, 242, 242)
+        $Button.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(254, 226, 226)
+    } else {
+        $Button.BackColor = [System.Drawing.Color]::White
+        $Button.ForeColor = [System.Drawing.Color]::FromArgb(31, 41, 55)
+        $Button.FlatAppearance.BorderSize = 1
+        $Button.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(209, 213, 219)
+        $Button.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(241, 245, 249)
+        $Button.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
+    }
+}
+
+function Apply-ModernTheme {
+    param(
+        [Parameter(Mandatory=$true)][System.Windows.Forms.Form]$Form,
+        [System.Windows.Forms.Button[]]$PrimaryButtons = @(),
+        [System.Windows.Forms.Button[]]$DangerButtons = @()
+    )
+    $bgColor = [System.Drawing.Color]::FromArgb(248, 249, 251)
+    $textColor = [System.Drawing.Color]::FromArgb(31, 41, 55)
+    $Form.BackColor = $bgColor
+    $Form.ForeColor = $textColor
+
+    $walkControls = {
+        param([System.Windows.Forms.Control]$Container)
+        foreach ($ctrl in $Container.Controls) {
+            if ($ctrl -is [System.Windows.Forms.Button]) {
+                $isPrimary = ($null -ne $PrimaryButtons -and ($PrimaryButtons -contains $ctrl)) -or ($null -ne $Form.AcceptButton -and [object]::ReferenceEquals($Form.AcceptButton, $ctrl) -and ($null -eq $DangerButtons -or -not ($DangerButtons -contains $ctrl)))
+                $isDanger = ($null -ne $DangerButtons -and ($DangerButtons -contains $ctrl))
+                if ($isPrimary) {
+                    Apply-ModernButtonStyle -Button $ctrl -Variant 'Primary'
+                } elseif ($isDanger) {
+                    Apply-ModernButtonStyle -Button $ctrl -Variant 'Danger'
+                } else {
+                    Apply-ModernButtonStyle -Button $ctrl -Variant 'Secondary'
+                }
+            } elseif ($ctrl -is [System.Windows.Forms.GroupBox]) {
+                $ctrl.BackColor = $bgColor
+                $ctrl.ForeColor = [System.Drawing.Color]::FromArgb(55, 65, 81)
+                & $walkControls -Container $ctrl
+            } elseif ($ctrl -is [System.Windows.Forms.Panel] -or $ctrl -is [System.Windows.Forms.FlowLayoutPanel] -or $ctrl -is [System.Windows.Forms.TableLayoutPanel]) {
+                if ($ctrl.Height -gt 2) {
+                    $ctrl.BackColor = $bgColor
+                }
+                & $walkControls -Container $ctrl
+            } elseif ($ctrl -is [System.Windows.Forms.Label]) {
+                if ($ctrl.BackColor -eq [System.Drawing.SystemColors]::Control) {
+                    $ctrl.BackColor = [System.Drawing.Color]::Transparent
+                }
+            } elseif ($ctrl -is [System.Windows.Forms.CheckBox] -or $ctrl -is [System.Windows.Forms.RadioButton]) {
+                $ctrl.BackColor = [System.Drawing.Color]::Transparent
+                $ctrl.ForeColor = $textColor
+            } elseif ($ctrl -is [System.Windows.Forms.TextBox]) {
+                $ctrl.BackColor = [System.Drawing.Color]::White
+                $ctrl.ForeColor = $textColor
+                if ($ctrl.BorderStyle -eq [System.Windows.Forms.BorderStyle]::Fixed3D) {
+                    $ctrl.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+                }
+            } elseif ($ctrl -is [System.Windows.Forms.ComboBox]) {
+                $ctrl.BackColor = [System.Drawing.Color]::White
+                $ctrl.ForeColor = $textColor
+            } elseif ($ctrl -is [System.Windows.Forms.ListView]) {
+                $ctrl.BackColor = [System.Drawing.Color]::White
+                $ctrl.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+            }
+        }
+    }
+    & $walkControls -Container $Form
+}
+
 $script:activeMergeListFile = $null
 $script:resultSep = ":::"
 
@@ -81,10 +172,400 @@ function New-Temp7zListFile {
 
 function Exit-Clean {
     param([int]$Code = 0)
+    Stop-7zUpdateCheckAsync
     Remove-TempMergeListFile
     try { if ($null -ne $script:uiFont) { $script:uiFont.Dispose() } } catch {}
     exit $Code
 }
+
+# ========= 异步检查 7-Zip 更新模块 =========
+$script:updateCacheIntervalHours = 24
+$script:updateCheckTimer = $null
+$script:updateRunspace = $null
+$script:updatePowerShell = $null
+$script:updateAsyncResult = $null
+$script:pendingUpdateInfo = $null
+
+function Get-7zUpdateCachePath {
+    $dir = Join-Path $env:LOCALAPPDATA 'Quicker'
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
+        try { New-Item -ItemType Directory -Path $dir -Force -ErrorAction SilentlyContinue | Out-Null } catch {}
+    }
+    return (Join-Path $dir '7zip-update-check.json')
+}
+
+function Read-7zUpdateCache {
+    $cachePath = Get-7zUpdateCachePath
+    if (-not (Test-Path -LiteralPath $cachePath -PathType Leaf)) { return $null }
+    try {
+        $raw = Get-Content -LiteralPath $cachePath -Raw -Encoding UTF8 -ErrorAction Stop
+        if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+        return ($raw | ConvertFrom-Json -ErrorAction Stop)
+    } catch {
+        return $null
+    }
+}
+
+function Save-7zUpdateCache {
+    param(
+        [string]$LastCheckUtc,
+        [string]$LatestVersion,
+        [string]$DownloadUrl,
+        [string]$FileName,
+        [string]$IgnoredVersion
+    )
+    try {
+        $cachePath = Get-7zUpdateCachePath
+        $obj = [ordered]@{
+            lastCheckUtc   = $LastCheckUtc
+            latestVersion  = $LatestVersion
+            downloadUrl    = $DownloadUrl
+            fileName       = $FileName
+            ignoredVersion = $IgnoredVersion
+        }
+        $json = $obj | ConvertTo-Json -Depth 3
+        [System.IO.File]::WriteAllText($cachePath, $json, (New-Object System.Text.UTF8Encoding($false)))
+    } catch {}
+}
+
+function ConvertTo-7zVersionObject {
+    param([string]$VersionText)
+    if ([string]::IsNullOrWhiteSpace($VersionText)) { return $null }
+    if ($VersionText -match '(\d+)\.(\d+)(?:\.(\d+))?') {
+        $maj = [int]$matches[1]
+        $min = [int]$matches[2]
+        $bld = if ($matches[3]) { [int]$matches[3] } else { 0 }
+        return (New-Object System.Version($maj, $min, $bld))
+    }
+    if ($VersionText -match '^(\d{2})(\d{2})$') {
+        return (New-Object System.Version([int]$matches[1], [int]$matches[2], 0))
+    }
+    return $null
+}
+
+function Get-Local7zVersionInfo {
+    param([string]$ExePath)
+    $result = @{
+        VersionObj = $null
+        Display    = ""
+        Major      = 0
+    }
+    if ([string]::IsNullOrWhiteSpace($ExePath) -or -not (Test-Path -LiteralPath $ExePath -PathType Leaf)) {
+        return $result
+    }
+    try {
+        $vi = (Get-Item -LiteralPath $ExePath -ErrorAction Stop).VersionInfo
+        if ($null -ne $vi) {
+            $maj = [int]$vi.FileMajorPart
+            $min = [int]$vi.FileMinorPart
+            $result.Major = $maj
+            if ($maj -gt 0) {
+                $result.VersionObj = New-Object System.Version($maj, $min, 0)
+                $result.Display = ('{0}.{1:00}' -f $maj, $min)
+                return $result
+            }
+            $fv = if (-not [string]::IsNullOrWhiteSpace($vi.FileVersion)) { [string]$vi.FileVersion } else { [string]$vi.ProductVersion }
+            $vo = ConvertTo-7zVersionObject -VersionText $fv
+            if ($null -ne $vo) {
+                $result.VersionObj = $vo
+                $result.Major = $vo.Major
+                $result.Display = ('{0}.{1:00}' -f $vo.Major, $vo.Minor)
+            }
+        }
+    } catch {}
+    return $result
+}
+
+function Stop-7zUpdateCheckAsync {
+    try {
+        if ($null -ne $script:updateCheckTimer) {
+            $script:updateCheckTimer.Stop()
+            $script:updateCheckTimer.Dispose()
+            $script:updateCheckTimer = $null
+        }
+    } catch {}
+    try {
+        if ($null -ne $script:updatePowerShell) {
+            if ($null -ne $script:updateAsyncResult -and -not $script:updateAsyncResult.IsCompleted) {
+                try { [void]$script:updatePowerShell.BeginStop($null, $null) } catch {}
+            } else {
+                try { $script:updatePowerShell.Dispose() } catch {}
+            }
+            $script:updatePowerShell = $null
+        }
+    } catch {}
+    try {
+        if ($null -ne $script:updateRunspace) {
+            if ($null -eq $script:updateAsyncResult -or $script:updateAsyncResult.IsCompleted) {
+                try { $script:updateRunspace.Close() } catch {}
+                try { $script:updateRunspace.Dispose() } catch {}
+            }
+            $script:updateRunspace = $null
+        }
+    } catch {}
+    $script:updateAsyncResult = $null
+}
+
+function Start-7zUpdateCheckAsync {
+    param([bool]$Is64Bit = $true)
+    Stop-7zUpdateCheckAsync
+    try {
+        $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+        $rs.ApartmentState = [System.Threading.ApartmentState]::MTA
+        $rs.ThreadOptions = [System.Management.Automation.Runspaces.PSThreadOptions]::ReuseThread
+        $rs.Open()
+
+        $ps = [System.Management.Automation.PowerShell]::Create()
+        $ps.Runspace = $rs
+
+        $worker = {
+            param([bool]$Is64)
+            $ErrorActionPreference = 'SilentlyContinue'
+            try {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+                [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 12288
+            } catch {}
+
+            $headers = @{ 'User-Agent' = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+            $archPattern = if ($Is64) { '(a/7z(\d{2})(\d{2})-x64\.exe)' } else { '(a/7z(\d{2})(\d{2})\.exe)' }
+
+            # 优先从 7-Zip 官网下载页解析最新版本
+            try {
+                $resp = Invoke-WebRequest -Uri 'https://www.7-zip.org/download.html' -Headers $headers -UseBasicParsing -TimeoutSec 7
+                if ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 300 -and $resp.Content -match $archPattern) {
+                    $relPath = $matches[1]
+                    $verText = "$($matches[2]).$($matches[3])"
+                    $dlUrl = 'https://www.7-zip.org/' + $relPath
+                    $fName = [System.IO.Path]::GetFileName($relPath)
+                    return @{
+                        Ok          = $true
+                        Version     = $verText
+                        DownloadUrl = $dlUrl
+                        FileName    = $fName
+                        Source      = '7-zip.org'
+                    }
+                }
+            } catch {}
+
+            # 备选：从官方 GitHub Releases API 读取最新版本
+            try {
+                $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/ip7z/7zip/releases/latest' -Headers $headers -TimeoutSec 7
+                if ($rel -and $rel.tag_name) {
+                    $tag = ([string]$rel.tag_name).Trim().TrimStart('v', 'V')
+                    if ($tag -match '^(\d{2})\.(\d{2})$') {
+                        $verCode = "$($matches[1])$($matches[2])"
+                        $fName = if ($Is64) { "7z${verCode}-x64.exe" } else { "7z${verCode}.exe" }
+                        $dlUrl = "https://www.7-zip.org/a/$fName"
+                        return @{
+                            Ok          = $true
+                            Version     = "$($matches[1]).$($matches[2])"
+                            DownloadUrl = $dlUrl
+                            FileName    = $fName
+                            Source      = 'github'
+                        }
+                    }
+                }
+            } catch {}
+
+            return @{ Ok = $false }
+        }
+
+        [void]$ps.AddScript($worker).AddArgument($Is64Bit)
+        $script:updateRunspace = $rs
+        $script:updatePowerShell = $ps
+        $script:updateAsyncResult = $ps.BeginInvoke()
+        return $true
+    } catch {
+        Stop-7zUpdateCheckAsync
+        return $false
+    }
+}
+
+function Get-Official7zSha256ForUpdate {
+    param(
+        [Parameter(Mandatory=$true)][string]$FileName,
+        [hashtable]$Headers
+    )
+    $verTag = $null
+    if ($FileName -match '^7z(\d{2})(\d{2})(?:-|\.)') {
+        $verTag = "$($matches[1]).$($matches[2])"
+    }
+    $apiUrls = New-Object 'System.Collections.Generic.List[string]'
+    if (-not [string]::IsNullOrWhiteSpace($verTag)) {
+        $apiUrls.Add("https://api.github.com/repos/ip7z/7zip/releases/tags/$verTag")
+    }
+    $apiUrls.Add("https://api.github.com/repos/ip7z/7zip/releases/latest")
+
+    foreach ($apiUrl in $apiUrls) {
+        try {
+            $rel = Invoke-RestMethod -Uri $apiUrl -Headers $Headers -TimeoutSec 12
+            if ($rel -and $rel.assets) {
+                foreach ($asset in $rel.assets) {
+                    if ([string]::Equals([string]$asset.name, $FileName, [StringComparison]::OrdinalIgnoreCase)) {
+                        $digest = [string]$asset.digest
+                        if ($digest -match '(?i)^sha256:([0-9a-f]{64})$') {
+                            return $matches[1].ToUpperInvariant()
+                        }
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($verTag)) {
+        try {
+            $htmlUrl = "https://github.com/ip7z/7zip/releases/expanded_assets/$verTag"
+            $resp = Invoke-WebRequest -Uri $htmlUrl -Headers $Headers -UseBasicParsing -TimeoutSec 12
+            $pattern = [regex]::Escape($FileName) + '[\s\S]{0,600}?sha256:([0-9a-fA-F]{64})'
+            if ($resp.Content -match $pattern) {
+                return $matches[1].ToUpperInvariant()
+            }
+        } catch {}
+    }
+    return $null
+}
+
+function Invoke-7zOfficialUpdate {
+    param(
+        [Parameter(Mandatory=$true)][string]$DownloadUrl,
+        [Parameter(Mandatory=$true)][string]$FileName,
+        [Parameter(Mandatory=$true)][string]$TargetVersion
+    )
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 12288
+    } catch {}
+
+    $uriObj = $null
+    try { $uriObj = [Uri]$DownloadUrl } catch { return @{ Success = $false; Message = "下载地址无效：$DownloadUrl" } }
+    if ($uriObj.Scheme -ne 'https' -or -not [string]::Equals($uriObj.Host, 'www.7-zip.org', [StringComparison]::OrdinalIgnoreCase)) {
+        return @{ Success = $false; Message = "下载地址非 7-Zip 官网 HTTPS 源（$DownloadUrl），已拒绝更新。" }
+    }
+
+    $headers = @{ 'User-Agent' = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+    $installer = Join-Path ([System.IO.Path]::GetTempPath()) ("7z-update-" + [guid]::NewGuid().ToString("N") + ".exe")
+    try {
+        Invoke-WebRequest -Uri $DownloadUrl -OutFile $installer -Headers $headers -UseBasicParsing -TimeoutSec 60
+        if (-not (Test-Path -LiteralPath $installer -PathType Leaf) -or (Get-Item -LiteralPath $installer).Length -lt 500KB) {
+            return @{ Success = $false; Message = "安装包下载不完整，请检查网络连接后重试。" }
+        }
+
+        # 1. PE/MZ 文件头校验
+        $fs = [System.IO.File]::OpenRead($installer)
+        try {
+            $b0 = $fs.ReadByte()
+            $b1 = $fs.ReadByte()
+        } finally {
+            $fs.Dispose()
+        }
+        if ($b0 -ne 0x4D -or $b1 -ne 0x5A) {
+            return @{ Success = $false; Message = "下载文件不是有效的 Windows 安装程序（非 PE/MZ 格式）。" }
+        }
+
+        # 2. 数字签名校验
+        $sig = Get-AuthenticodeSignature -LiteralPath $installer -ErrorAction Stop
+        if ([string]$sig.Status -ne 'NotSigned') {
+            $subject = if ($sig.SignerCertificate) { [string]$sig.SignerCertificate.Subject } else { '无签名证书' }
+            $isValidStatus = ([string]$sig.Status -eq 'Valid')
+            $isIgorPavlov = ($null -ne $sig.SignerCertificate) -and ($subject -match '(?i)(?:^|,\s*)CN\s*=\s*"?Igor\s+Pavlov"?(?:\s*,|$)')
+            if (-not ($isValidStatus -and $isIgorPavlov)) {
+                return @{ Success = $false; Message = "安装包数字签名异常（状态：$($sig.Status)；发布者：$subject），已拒绝安装。" }
+            }
+        }
+
+        # 3. 官方 SHA-256 哈希核验
+        $actualHash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToUpperInvariant()
+        $officialHash = Get-Official7zSha256ForUpdate -FileName $FileName -Headers $headers
+        if (-not [string]::IsNullOrWhiteSpace($officialHash)) {
+            if (-not [string]::Equals($actualHash, $officialHash, [StringComparison]::OrdinalIgnoreCase)) {
+                return @{ Success = $false; Message = "安装包 SHA-256 校验未通过，已中止更新。`r`n官方值：$officialHash`r`n实际值：$actualHash" }
+            }
+        } else {
+            $askMsg = "已从 7-Zip 官网 HTTPS 下载 $FileName（SHA-256：$actualHash），但当前无法连接 GitHub 官方发布页核对哈希值。`r`n`r`n是否仍继续安装更新？"
+            $ans = Show-TopMessage -Message $askMsg -Title "SHA-256 核验提示" -Buttons ([System.Windows.Forms.MessageBoxButtons]::YesNo) -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) {
+                return @{ Success = $false; Message = "未能核对官方 SHA-256 哈希值，已取消更新。" }
+            }
+        }
+
+        # 4. 静默管理员安装
+        $proc = Start-Process -FilePath $installer -ArgumentList '/S' -Verb RunAs -Wait -PassThru
+        if ($null -eq $proc -or $proc.ExitCode -ne 0) {
+            $code = if ($proc) { $proc.ExitCode } else { 'unknown' }
+            return @{ Success = $false; Message = "7-Zip 安装程序返回异常退出码：$code" }
+        }
+        return @{ Success = $true; Message = "已成功更新至 7-Zip $TargetVersion。" }
+    } catch {
+        return @{ Success = $false; Message = "更新失败：$($_.Exception.Message)" }
+    } finally {
+        if (Test-Path -LiteralPath $installer -PathType Leaf) {
+            Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Show-7zUpdatePromptDialog {
+    param(
+        [Parameter(Mandatory=$true)][string]$CurrentVersion,
+        [Parameter(Mandatory=$true)]$UpdateInfo
+    )
+    $dlg = New-Object System.Windows.Forms.Form
+    try {
+        $dlg.Text = "发现 7-Zip 更新"
+        $dlg.Size = New-Object System.Drawing.Size(440, 210)
+        $dlg.StartPosition = "CenterScreen"
+        $dlg.TopMost = $true
+        $dlg.FormBorderStyle = "FixedDialog"
+        $dlg.MaximizeBox = $false
+        $dlg.MinimizeBox = $false
+        $dlg.Font = $script:uiFont
+
+        $lblMsg = New-Object System.Windows.Forms.Label
+        $lblMsg.Location = New-Object System.Drawing.Point(22, 20)
+        $lblMsg.Size = New-Object System.Drawing.Size(385, 82)
+        $srcLabel = if ($UpdateInfo.Source -eq 'github') { 'GitHub 官方发布页' } else { '7-Zip 官网' }
+        $lblMsg.Text = "检测到 7-Zip 有新版本可用：`r`n`r`n当前版本：$CurrentVersion`r`n最新版本：$($UpdateInfo.Version)（来源：$srcLabel）`r`n`r`n更新将从官网 HTTPS 下载并进行官方 SHA-256 校验。"
+        $dlg.Controls.Add($lblMsg)
+
+        $btnNow = New-Object System.Windows.Forms.Button
+        $btnNow.Location = New-Object System.Drawing.Point(22, 120)
+        $btnNow.Size = New-Object System.Drawing.Size(96, 32)
+        $btnNow.Text = "立即更新"
+        $btnNow.Add_Click({ $dlg.Tag = "UpdateNow"; $dlg.Close() })
+        $dlg.Controls.Add($btnNow)
+
+        $btnWeb = New-Object System.Windows.Forms.Button
+        $btnWeb.Location = New-Object System.Drawing.Point(128, 120)
+        $btnWeb.Size = New-Object System.Drawing.Size(96, 32)
+        $btnWeb.Text = "打开发布页"
+        $btnWeb.Add_Click({ $dlg.Tag = "OpenPage"; $dlg.Close() })
+        $dlg.Controls.Add($btnWeb)
+
+        $btnIgnore = New-Object System.Windows.Forms.Button
+        $btnIgnore.Location = New-Object System.Drawing.Point(234, 120)
+        $btnIgnore.Size = New-Object System.Drawing.Size(96, 32)
+        $btnIgnore.Text = "忽略此版本"
+        $btnIgnore.Add_Click({ $dlg.Tag = "Ignore"; $dlg.Close() })
+        $dlg.Controls.Add($btnIgnore)
+
+        $btnLater = New-Object System.Windows.Forms.Button
+        $btnLater.Location = New-Object System.Drawing.Point(340, 120)
+        $btnLater.Size = New-Object System.Drawing.Size(70, 32)
+        $btnLater.Text = "稍后"
+        $btnLater.Add_Click({ $dlg.Tag = "Later"; $dlg.Close() })
+        $dlg.Controls.Add($btnLater)
+
+        $dlg.AcceptButton = $btnNow
+        $dlg.CancelButton = $btnLater
+        Apply-ModernTheme -Form $dlg -PrimaryButtons @($btnNow)
+        $dlg.Add_Shown({ $dlg.Activate() })
+        [void]$dlg.ShowDialog()
+        return [string]$dlg.Tag
+    } finally {
+        $dlg.Dispose()
+    }
+}
+# ========= 异步检查 7-Zip 更新模块结束 =========
 
 try {
     function Resolve-Complete7zExe {
@@ -387,6 +868,7 @@ try {
 
             $inForm.AcceptButton = $btnOk
             $inForm.CancelButton = $btnCancel
+            Apply-ModernTheme -Form $inForm -PrimaryButtons @($btnOk)
 
             $inForm.Add_Shown({
                 $inForm.Activate()
@@ -458,6 +940,7 @@ try {
 
             $dupForm.AcceptButton = $btnOk
             $dupForm.CancelButton = $btnCancel
+            Apply-ModernTheme -Form $dupForm -PrimaryButtons @($btnOk)
 
             $dupForm.Add_Shown({
                 $dupForm.Activate()
@@ -529,6 +1012,7 @@ try {
 
             $pwdForm.AcceptButton = $btnOk
             $pwdForm.CancelButton = $btnCancel
+            Apply-ModernTheme -Form $pwdForm -PrimaryButtons @($btnOk)
 
             $pwdForm.Add_Shown({
                 $pwdForm.Activate()
@@ -715,6 +1199,7 @@ try {
             $sumForm.Controls.Add($btnClose)
             $sumForm.AcceptButton = $btnClose
             $sumForm.CancelButton = $btnClose
+            Apply-ModernTheme -Form $sumForm -PrimaryButtons @($btnClose)
 
             $sumForm.Add_Resize({
                 $avail = $lvResults.ClientSize.Width - $lvResults.Columns[0].Width - $lvResults.Columns[1].Width - 6
@@ -1559,6 +2044,7 @@ public static class Quicker7zProcessControl
 
             $dlg.AcceptButton = $btnOk
             $dlg.CancelButton = $btnCancel
+            Apply-ModernTheme -Form $dlg -PrimaryButtons @($btnOk)
 
             $dlg.Add_Shown({
                 $dlg.Activate()
@@ -1767,42 +2253,266 @@ public static class Quicker7zProcessControl
     $script:showFinalSummary = $true
     $idx = 0
 
+    $script:updatedZ7Path = $null
+    $script:updatedZ7Dir = $null
+    $script:updatedZ7MajorVersion = 0
+    $local7zVer = Get-Local7zVersionInfo -ExePath $z7
+    $updateFont = New-Object System.Drawing.Font("Microsoft YaHei UI", 8.5)
+    $btnFont = New-Object System.Drawing.Font("Microsoft YaHei UI", 9.5, [System.Drawing.FontStyle]::Regular)
+    $btnPrimaryFont = New-Object System.Drawing.Font("Microsoft YaHei UI", 9.5, [System.Drawing.FontStyle]::Bold)
     $form = New-Object System.Windows.Forms.Form
     try {
+        $compactClientH = 76
+        $expandedClientH = 112
+        $clientW = 380
+
         $form.Text = $titleText
-        $form.Size = New-Object System.Drawing.Size(408, 140)
+        $form.ClientSize = New-Object System.Drawing.Size($clientW, $compactClientH)
         $form.StartPosition = "CenterScreen"
         $form.TopMost = $true
         $form.FormBorderStyle = "FixedDialog"
         $form.MaximizeBox = $false
         $form.MinimizeBox = $false
         $form.Font = $script:uiFont
+        $form.BackColor = [System.Drawing.Color]::FromArgb(248, 249, 251)
 
+        # 主按钮：压缩（强调蓝）
         $btnZip = New-Object System.Windows.Forms.Button
-        $btnZip.Location = New-Object System.Drawing.Point(25, 35)
-        $btnZip.Size = New-Object System.Drawing.Size(100, 40)
+        $btnZip.Location = New-Object System.Drawing.Point(20, 18)
+        $btnZip.Size = New-Object System.Drawing.Size(106, 40)
         $btnZip.Text = $zipText
+        $btnZip.Font = $btnPrimaryFont
+        $btnZip.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnZip.BackColor = [System.Drawing.Color]::FromArgb(0, 103, 192)
+        $btnZip.ForeColor = [System.Drawing.Color]::White
+        $btnZip.FlatAppearance.BorderSize = 0
+        $btnZip.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(0, 90, 168)
+        $btnZip.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(0, 78, 145)
+        $btnZip.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnZip.UseVisualStyleBackColor = $false
         $btnZip.Add_Click({ $form.Tag = "Zip"; $form.Close() })
         $form.Controls.Add($btnZip)
 
+        # 次按钮：解压
         $btnUnzip = New-Object System.Windows.Forms.Button
-        $btnUnzip.Location = New-Object System.Drawing.Point(143, 35)
-        $btnUnzip.Size = New-Object System.Drawing.Size(100, 40)
+        $btnUnzip.Location = New-Object System.Drawing.Point(137, 18)
+        $btnUnzip.Size = New-Object System.Drawing.Size(106, 40)
         $btnUnzip.Text = $unzipText
+        $btnUnzip.Font = $btnFont
+        $btnUnzip.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnUnzip.BackColor = [System.Drawing.Color]::White
+        $btnUnzip.ForeColor = [System.Drawing.Color]::FromArgb(31, 41, 55)
+        $btnUnzip.FlatAppearance.BorderSize = 1
+        $btnUnzip.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(209, 213, 219)
+        $btnUnzip.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(241, 245, 249)
+        $btnUnzip.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
+        $btnUnzip.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnUnzip.UseVisualStyleBackColor = $false
         $btnUnzip.Add_Click({ $form.Tag = "MergeUnzip"; $form.Close() })
         $form.Controls.Add($btnUnzip)
 
+        # 次按钮：打开主程序
         $btnOpenMain = New-Object System.Windows.Forms.Button
-        $btnOpenMain.Location = New-Object System.Drawing.Point(261, 35)
-        $btnOpenMain.Size = New-Object System.Drawing.Size(105, 40)
+        $btnOpenMain.Location = New-Object System.Drawing.Point(254, 18)
+        $btnOpenMain.Size = New-Object System.Drawing.Size(106, 40)
         $btnOpenMain.Text = $openMainText
+        $btnOpenMain.Font = $btnFont
+        $btnOpenMain.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $btnOpenMain.BackColor = [System.Drawing.Color]::White
+        $btnOpenMain.ForeColor = [System.Drawing.Color]::FromArgb(31, 41, 55)
+        $btnOpenMain.FlatAppearance.BorderSize = 1
+        $btnOpenMain.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(209, 213, 219)
+        $btnOpenMain.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(241, 245, 249)
+        $btnOpenMain.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
+        $btnOpenMain.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $btnOpenMain.UseVisualStyleBackColor = $false
         $btnOpenMain.Add_Click({ $form.Tag = "OpenMain"; $form.Close() })
         $form.Controls.Add($btnOpenMain)
 
-        $form.Add_Shown({ $form.Activate() })
+        # 底部更新栏分隔线与提示标签（按需展开，无更新时自动收起零留白）
+        $updateDivider = New-Object System.Windows.Forms.Panel
+        $updateDivider.Location = New-Object System.Drawing.Point(20, 72)
+        $updateDivider.Size = New-Object System.Drawing.Size(340, 1)
+        $updateDivider.BackColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
+        $updateDivider.Visible = $false
+        $form.Controls.Add($updateDivider)
+
+        $lblUpdate = New-Object System.Windows.Forms.LinkLabel
+        $lblUpdate.Location = New-Object System.Drawing.Point(16, 79)
+        $lblUpdate.Size = New-Object System.Drawing.Size(348, 24)
+        $lblUpdate.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+        $lblUpdate.Font = $updateFont
+        $lblUpdate.BackColor = [System.Drawing.Color]::Transparent
+        $lblUpdate.LinkBehavior = [System.Windows.Forms.LinkBehavior]::HoverUnderline
+        $lblUpdate.LinkColor = [System.Drawing.Color]::FromArgb(0, 103, 192)
+        $lblUpdate.ActiveLinkColor = [System.Drawing.Color]::FromArgb(0, 72, 138)
+        $lblUpdate.DisabledLinkColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+        $lblUpdate.Text = ""
+        $lblUpdate.Visible = $false
+        $form.Controls.Add($lblUpdate)
+
+        $setUpdateBarVisible = {
+            param([bool]$Show)
+            $updateDivider.Visible = $Show
+            $lblUpdate.Visible = $Show
+            $targetH = if ($Show) { $expandedClientH } else { $compactClientH }
+            if ($form.ClientSize.Height -ne $targetH) {
+                $form.ClientSize = New-Object System.Drawing.Size($clientW, $targetH)
+            }
+        }
+
+        $setUpdateHint = {
+            param($Info)
+            if ($null -eq $Info -or [string]::IsNullOrWhiteSpace($Info.Version)) { return }
+            $remoteVo = ConvertTo-7zVersionObject -VersionText $Info.Version
+            if ($null -eq $remoteVo -or $null -eq $local7zVer.VersionObj) { return }
+            if ($remoteVo -gt $local7zVer.VersionObj) {
+                $script:pendingUpdateInfo = $Info
+                $lblUpdate.LinkColor = [System.Drawing.Color]::FromArgb(0, 103, 192)
+                $lblUpdate.Text = "发现 7-Zip 新版本 $($Info.Version)（当前 $($local7zVer.Display)），点击更新"
+                $lblUpdate.Links.Clear()
+                [void]$lblUpdate.Links.Add(0, $lblUpdate.Text.Length)
+                & $setUpdateBarVisible -Show $true
+            }
+        }
+
+        $lblUpdate.Add_LinkClicked({
+            if ($null -eq $script:pendingUpdateInfo) { return }
+            $info = $script:pendingUpdateInfo
+            $cacheNow = Read-7zUpdateCache
+            $prevCheck = if ($cacheNow -and $cacheNow.lastCheckUtc) { [string]$cacheNow.lastCheckUtc } else { [DateTime]::UtcNow.ToString("o") }
+            $action = Show-7zUpdatePromptDialog -CurrentVersion $local7zVer.Display -UpdateInfo $info
+            if ($action -eq "OpenPage") {
+                try { Start-Process 'https://www.7-zip.org/download.html' | Out-Null } catch {}
+            } elseif ($action -eq "Ignore") {
+                Save-7zUpdateCache -LastCheckUtc $prevCheck -LatestVersion $info.Version -DownloadUrl $info.DownloadUrl -FileName $info.FileName -IgnoredVersion $info.Version
+                $script:pendingUpdateInfo = $null
+                & $setUpdateBarVisible -Show $false
+            } elseif ($action -eq "UpdateNow") {
+                $lblUpdate.Links.Clear()
+                $lblUpdate.ForeColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
+                $lblUpdate.Text = "正在下载并校验 7-Zip $($info.Version)..."
+                & $setUpdateBarVisible -Show $true
+                [System.Windows.Forms.Application]::DoEvents()
+                $upRes = Invoke-7zOfficialUpdate -DownloadUrl $info.DownloadUrl -FileName $info.FileName -TargetVersion $info.Version
+                if ($upRes.Success) {
+                    $newZ7 = Resolve-Complete7zExe -HintPath $z7
+                    if (-not [string]::IsNullOrWhiteSpace($newZ7)) {
+                        $script:updatedZ7Path = $newZ7
+                        $script:updatedZ7Dir = Split-Path -Parent $newZ7
+                        $newVerInfo = Get-Local7zVersionInfo -ExePath $newZ7
+                        $local7zVer.VersionObj = $newVerInfo.VersionObj
+                        $local7zVer.Display = $newVerInfo.Display
+                        $local7zVer.Major = $newVerInfo.Major
+                        $script:updatedZ7MajorVersion = $newVerInfo.Major
+                    }
+                    Save-7zUpdateCache -LastCheckUtc ([DateTime]::UtcNow.ToString("o")) -LatestVersion $info.Version -DownloadUrl $info.DownloadUrl -FileName $info.FileName -IgnoredVersion ""
+                    $script:pendingUpdateInfo = $null
+                    $lblUpdate.ForeColor = [System.Drawing.Color]::FromArgb(22, 128, 61)
+                    $lblUpdate.Text = "已更新至 7-Zip $($info.Version)"
+                } else {
+                    Show-TopMessage -Message $upRes.Message -Title "7-Zip 更新提示" -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
+                    $lblUpdate.ForeColor = [System.Drawing.Color]::FromArgb(0, 103, 192)
+                    $lblUpdate.Text = "发现 7-Zip 新版本 $($info.Version)（当前 $($local7zVer.Display)），点击重试"
+                    $lblUpdate.Links.Clear()
+                    [void]$lblUpdate.Links.Add(0, $lblUpdate.Text.Length)
+                }
+            }
+        })
+
+        $form.Add_Shown({
+            $form.Activate()
+            if ($null -eq $local7zVer.VersionObj) { return }
+
+            $cache = Read-7zUpdateCache
+            $needNetworkCheck = $true
+            $ignoredVer = ""
+            if ($null -ne $cache) {
+                $ignoredVer = if ($cache.ignoredVersion) { [string]$cache.ignoredVersion } else { "" }
+                if (-not [string]::IsNullOrWhiteSpace($cache.latestVersion) -and -not [string]::IsNullOrWhiteSpace($cache.downloadUrl)) {
+                    $cachedVo = ConvertTo-7zVersionObject -VersionText ([string]$cache.latestVersion)
+                    if ($null -ne $cachedVo -and $cachedVo -gt $local7zVer.VersionObj -and -not [string]::Equals([string]$cache.latestVersion, $ignoredVer, [StringComparison]::OrdinalIgnoreCase)) {
+                        $cachedInfo = @{
+                            Version     = [string]$cache.latestVersion
+                            DownloadUrl = [string]$cache.downloadUrl
+                            FileName    = if ($cache.fileName) { [string]$cache.fileName } else { [System.IO.Path]::GetFileName(([Uri]$cache.downloadUrl).AbsolutePath) }
+                            Source      = '7-zip.org'
+                        }
+                        & $setUpdateHint -Info $cachedInfo
+                    }
+                }
+                if (-not [string]::IsNullOrWhiteSpace($cache.lastCheckUtc)) {
+                    try {
+                        $lastDt = [DateTime]::Parse([string]$cache.lastCheckUtc, $null, [System.Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+                        if (([DateTime]::UtcNow - $lastDt).TotalHours -lt $script:updateCacheIntervalHours) {
+                            $needNetworkCheck = $false
+                        }
+                    } catch {}
+                }
+            }
+
+            if ($needNetworkCheck) {
+                $started = Start-7zUpdateCheckAsync -Is64Bit ([Environment]::Is64BitOperatingSystem)
+                if ($started) {
+                    if ($null -eq $script:pendingUpdateInfo) {
+                        $lblUpdate.Links.Clear()
+                        $lblUpdate.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+                        $lblUpdate.Text = "正在后台检查 7-Zip 更新…"
+                        & $setUpdateBarVisible -Show $true
+                    }
+                    $timer = New-Object System.Windows.Forms.Timer
+                    $timer.Interval = 250
+                    $timer.Add_Tick({
+                        if ($null -eq $script:updateAsyncResult -or -not $script:updateAsyncResult.IsCompleted) { return }
+                        $resObj = $null
+                        try {
+                            $resList = $script:updatePowerShell.EndInvoke($script:updateAsyncResult)
+                            if ($resList -and $resList.Count -gt 0) {
+                                $resObj = $resList[0]
+                            }
+                        } catch {
+                            $resObj = $null
+                        } finally {
+                            Stop-7zUpdateCheckAsync
+                        }
+
+                        if ($null -ne $resObj -and $resObj.Ok) {
+                            $newVer = [string]$resObj.Version
+                            $curCache = Read-7zUpdateCache
+                            $curIgnored = if ($curCache -and $curCache.ignoredVersion) { [string]$curCache.ignoredVersion } else { "" }
+                            Save-7zUpdateCache -LastCheckUtc ([DateTime]::UtcNow.ToString("o")) -LatestVersion $newVer -DownloadUrl ([string]$resObj.DownloadUrl) -FileName ([string]$resObj.FileName) -IgnoredVersion $curIgnored
+                            $rVo = ConvertTo-7zVersionObject -VersionText $newVer
+                            if ($null -ne $rVo -and $rVo -gt $local7zVer.VersionObj -and -not [string]::Equals($newVer, $curIgnored, [StringComparison]::OrdinalIgnoreCase)) {
+                                & $setUpdateHint -Info $resObj
+                            } elseif ($null -eq $script:pendingUpdateInfo) {
+                                & $setUpdateBarVisible -Show $false
+                            }
+                        } elseif ($null -eq $script:pendingUpdateInfo) {
+                            & $setUpdateBarVisible -Show $false
+                        }
+                    })
+                    $script:updateCheckTimer = $timer
+                    $timer.Start()
+                }
+            }
+        })
+
+        $form.Add_FormClosing({
+            Stop-7zUpdateCheckAsync
+        })
+
         [void]$form.ShowDialog()
         $Mode = $form.Tag
+        if (-not [string]::IsNullOrWhiteSpace($script:updatedZ7Path)) {
+            $z7 = $script:updatedZ7Path
+            $z7Dir = $script:updatedZ7Dir
+            $z7MajorVersion = $script:updatedZ7MajorVersion
+        }
     } finally {
+        Stop-7zUpdateCheckAsync
+        try { if ($null -ne $updateFont) { $updateFont.Dispose() } } catch {}
+        try { if ($null -ne $btnFont) { $btnFont.Dispose() } } catch {}
+        try { if ($null -ne $btnPrimaryFont) { $btnPrimaryFont.Dispose() } } catch {}
         $form.Dispose()
     }
 
@@ -1819,7 +2529,7 @@ public static class Quicker7zProcessControl
         $subForm = New-Object System.Windows.Forms.Form
         try {
             $subForm.Text = $zipModeTitle
-            $subForm.Size = New-Object System.Drawing.Size(320, 140)
+            $subForm.ClientSize = New-Object System.Drawing.Size(292, 76)
             $subForm.StartPosition = "CenterScreen"
             $subForm.TopMost = $true
             $subForm.FormBorderStyle = "FixedDialog"
@@ -1828,19 +2538,21 @@ public static class Quicker7zProcessControl
             $subForm.Font = $script:uiFont
 
             $btnSep = New-Object System.Windows.Forms.Button
-            $btnSep.Location = New-Object System.Drawing.Point(30, 35)
-            $btnSep.Size = New-Object System.Drawing.Size(115, 40)
+            $btnSep.Location = New-Object System.Drawing.Point(20, 18)
+            $btnSep.Size = New-Object System.Drawing.Size(120, 40)
             $btnSep.Text = $sepZipText
             $btnSep.Add_Click({ $subForm.Tag = "Separate"; $subForm.Close() })
             $subForm.Controls.Add($btnSep)
 
             $btnOne = New-Object System.Windows.Forms.Button
-            $btnOne.Location = New-Object System.Drawing.Point(165, 35)
-            $btnOne.Size = New-Object System.Drawing.Size(115, 40)
+            $btnOne.Location = New-Object System.Drawing.Point(152, 18)
+            $btnOne.Size = New-Object System.Drawing.Size(120, 40)
             $btnOne.Text = $oneZipText
             $btnOne.Add_Click({ $subForm.Tag = "Single"; $subForm.Close() })
             $subForm.Controls.Add($btnOne)
 
+            Apply-ModernTheme -Form $subForm -PrimaryButtons @($btnSep)
+            $subForm.Add_Shown({ $subForm.Activate() })
             [void]$subForm.ShowDialog()
             $ZipMode = $subForm.Tag
         } finally {
@@ -1988,6 +2700,7 @@ public static class Quicker7zProcessControl
     $btnStop.Anchor = ([System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Right)
     $btnStop.Text = $stopBtnText
     $progForm.Controls.Add($btnStop)
+    Apply-ModernTheme -Form $progForm -DangerButtons @($btnStop)
 
     $btnPause.Add_Click({
         if (-not $script:isPaused) {
@@ -2210,6 +2923,7 @@ public static class Quicker7zProcessControl
             $btnSkip.Add_Click({ $script:extractConflictDialogResult = 'Skip'; $form.DialogResult = [System.Windows.Forms.DialogResult]::OK; $form.Close() })
             $btnCancel.Add_Click({ $script:extractConflictDialogResult = 'Cancel'; $form.Close() })
             $form.Controls.AddRange(@($txtPrompt,$check,$btnRename,$btnSkip,$btnCancel))
+            Apply-ModernTheme -Form $form -PrimaryButtons @($btnRename) -DangerButtons @($btnCancel)
             $form.Add_Shown({
                 $form.Activate()
                 $btnRename.Focus()
@@ -2763,6 +3477,7 @@ public static class Quicker7zProcessControl
         }
     }
 } finally {
+    Stop-7zUpdateCheckAsync
     Remove-TempMergeListFile
     try { if ($null -ne $script:uiFont) { $script:uiFont.Dispose() } } catch {}
 }
