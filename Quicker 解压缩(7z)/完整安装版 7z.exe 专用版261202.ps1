@@ -3505,23 +3505,22 @@ public static class Quicker7zProcessControl
 
                     if ($applyBatchPwd -and (-not [string]::IsNullOrEmpty($batchPwd))) {
                         $usedBatchThisItem = $true
-                        $itemPreSnapshot = Get-ArchiveAndVolumeSnapshot -OutDir $itemDir -BaseName $targetBase -ExtName $extName
-                        $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y", ("-p" + $batchPwd))
+                        $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y", "-bsp1", ("-p" + $batchPwd))
                         $last7zOutput = $runRes.Output
                         $extractExitCode = $runRes.ExitCode
                     } elseif ($isEncrypted7z) {
                         $extractExitCode = 1
                     } else {
-                        $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y")
+                        $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y", "-bsp1")
                         $last7zOutput = $runRes.Output
                         $extractExitCode = $runRes.ExitCode
                     }
                 } elseif ($isZipArchive) {
                     if ($applyBatchPwd -and (-not [string]::IsNullOrEmpty($batchPwd))) {
                         $usedBatchThisItem = $true
-                        $z7Args = @("x", $fullPath, "-o$stageDir", "-mcp=936", "-sccWIN", "-y", ("-p" + $batchPwd))
+                        $z7Args = @("x", $fullPath, "-o$stageDir", "-mcp=936", "-sccWIN", "-y", "-bsp1", ("-p" + $batchPwd))
                     } else {
-                        $z7Args = @("x", $fullPath, "-o$stageDir", "-mcp=936", "-sccWIN", "-y")
+                        $z7Args = @("x", $fullPath, "-o$stageDir", "-mcp=936", "-sccWIN", "-y", "-bsp1")
                     }
                     $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList $z7Args
                     $last7zOutput = $runRes.Output
@@ -3530,9 +3529,9 @@ public static class Quicker7zProcessControl
                 } else {
                     if ($applyBatchPwd -and (-not [string]::IsNullOrEmpty($batchPwd))) {
                         $usedBatchThisItem = $true
-                        $z7Args = @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y", ("-p" + $batchPwd))
+                        $z7Args = @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y", "-bsp1", ("-p" + $batchPwd))
                     } else {
-                        $z7Args = @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y")
+                        $z7Args = @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y", "-bsp1")
                     }
                     $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList $z7Args
                     $last7zOutput = $runRes.Output
@@ -3593,9 +3592,9 @@ public static class Quicker7zProcessControl
 
                         Set-ProgressStatus -RowIndex $idx -StatusText $runningUnzipText
                         if ($isZipArchive) {
-                            $z7ArgsRetry = @("x", $fullPath, "-o$stageDir", "-mcp=936", "-sccWIN", "-y", ("-p" + $tryPwd))
+                            $z7ArgsRetry = @("x", $fullPath, "-o$stageDir", "-mcp=936", "-sccWIN", "-y", "-bsp1", ("-p" + $tryPwd))
                         } else {
-                            $z7ArgsRetry = @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y", ("-p" + $tryPwd))
+                            $z7ArgsRetry = @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y", "-bsp1", ("-p" + $tryPwd))
                         }
                         $retryRes = Invoke-7zProcess -ExePath $z7 -ArgumentList $z7ArgsRetry
                         $last7zOutput = $retryRes.Output
@@ -3804,6 +3803,7 @@ public static class Quicker7zProcessControl
                             Name = $itemName
                             FullPath = $fullPath
                         })
+                        $itemPreSnapshot = Get-ArchiveAndVolumeSnapshot -OutDir $itemDir -BaseName $targetBase -ExtName $extName
                         $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList $z7Args -ProgressItems $singleProgressItem
                         $last7zOutput = $runRes.Output
                         $zipExitCode = $runRes.ExitCode
