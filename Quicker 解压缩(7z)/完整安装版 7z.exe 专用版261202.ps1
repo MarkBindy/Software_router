@@ -1,4 +1,4 @@
-# =========V20261223-异步检查更新_全界面美化版LISTFILE-UTF8-CLEAN-FIX3=========
+# =========V20261223-异步检查更新_全界面美化版-LISTFILE-UTF8-CLEAN-FIX3=========
 # 1. 移除 sys:writeFile 依赖，兼容更广的 Quicker 版本
 # 2. 合并压缩时使用 $env:TEMP 下的临时 UTF-8 列表文件 + 7-Zip @listfile.txt -scsUTF-8，支持海量散落文件
 # 3. 退出或异常时自动清理临时列表文件，修正 Label 插值语法与结果汇总分列错位
@@ -7,6 +7,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 $script:uiFont = New-Object System.Drawing.Font("Microsoft YaHei UI", 9.5)
+$script:uiBoldFont = New-Object System.Drawing.Font("Microsoft YaHei UI", 9.5, [System.Drawing.FontStyle]::Bold)
 
 function Apply-ModernButtonStyle {
     param(
@@ -22,7 +23,7 @@ function Apply-ModernButtonStyle {
         $Button.FlatAppearance.BorderSize = 0
         $Button.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(0, 90, 168)
         $Button.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(0, 78, 145)
-        try { $Button.Font = New-Object System.Drawing.Font($Button.Font, [System.Drawing.FontStyle]::Bold) } catch {}
+        if ($null -ne $script:uiBoldFont) { $Button.Font = $script:uiBoldFont }
     } elseif ($Variant -eq 'Danger') {
         $Button.BackColor = [System.Drawing.Color]::White
         $Button.ForeColor = [System.Drawing.Color]::FromArgb(185, 28, 28)
@@ -151,6 +152,22 @@ function Remove-TempMergeListFile {
     }
 }
 
+
+function Normalize-SafePath {
+    param([string]$Path)
+    if ([string]::IsNullOrEmpty($Path)) { return "" }
+    try {
+        $full = [System.IO.Path]::GetFullPath($Path)
+    } catch {
+        return $Path
+    }
+    $root = [System.IO.Path]::GetPathRoot($full)
+    if (-not [string]::IsNullOrEmpty($root) -and [string]::Equals($full, $root, [StringComparison]::OrdinalIgnoreCase)) {
+        return $root
+    }
+    return $full.TrimEnd('\', '/')
+}
+
 function New-Temp7zListFile {
     param([string[]]$Paths)
     $tempDir = [System.IO.Path]::GetTempPath()
@@ -159,8 +176,11 @@ function New-Temp7zListFile {
     $sw = New-Object System.IO.StreamWriter($listPath, $false, $utf8NoBom)
     try {
         foreach ($p in $Paths) {
-            if (-not [string]::IsNullOrWhiteSpace($p)) {
-                $sw.WriteLine($p.Trim())
+            if (-not [string]::IsNullOrEmpty($p)) {
+                if ($p.Contains("`r") -or $p.Contains("`n")) {
+                    throw "检测到包含换行符的异常路径，已拒绝写入合并列表文件。"
+                }
+                $sw.WriteLine($p)
             }
         }
     } finally {
@@ -174,7 +194,8 @@ function Exit-Clean {
     param([int]$Code = 0)
     Stop-7zUpdateCheckAsync
     Remove-TempMergeListFile
-    try { if ($null -ne $script:uiFont) { $script:uiFont.Dispose() } } catch {}
+    try { if ($null -ne $script:uiBoldFont) { $script:uiBoldFont.Dispose(); $script:uiBoldFont = $null } } catch {}
+    try { if ($null -ne $script:uiFont) { $script:uiFont.Dispose(); $script:uiFont = $null } } catch {}
     exit $Code
 }
 
@@ -286,20 +307,26 @@ function Stop-7zUpdateCheckAsync {
     } catch {}
     try {
         if ($null -ne $script:updatePowerShell) {
-            if ($null -ne $script:updateAsyncResult -and -not $script:updateAsyncResult.IsCompleted) {
-                try { [void]$script:updatePowerShell.BeginStop($null, $null) } catch {}
-            } else {
-                try { $script:updatePowerShell.Dispose() } catch {}
+            $localPs = $script:updatePowerShell
+            $localAr = $script:updateAsyncResult
+            if ($null -ne $localAr -and -not $localAr.IsCompleted) {
+                try {
+                    $stopAr = $localPs.BeginStop($null, $null)
+                    if ($stopAr -and $stopAr.AsyncWaitHandle) {
+                        [void]$stopAr.AsyncWaitHandle.WaitOne(800)
+                        try { $localPs.EndStop($stopAr) } catch {}
+                    }
+                } catch {}
             }
+            try { $localPs.Dispose() } catch {}
             $script:updatePowerShell = $null
         }
     } catch {}
     try {
         if ($null -ne $script:updateRunspace) {
-            if ($null -eq $script:updateAsyncResult -or $script:updateAsyncResult.IsCompleted) {
-                try { $script:updateRunspace.Close() } catch {}
-                try { $script:updateRunspace.Dispose() } catch {}
-            }
+            $localRs = $script:updateRunspace
+            try { $localRs.Close() } catch {}
+            try { $localRs.Dispose() } catch {}
             $script:updateRunspace = $null
         }
     } catch {}
@@ -327,45 +354,74 @@ function Start-7zUpdateCheckAsync {
             } catch {}
 
             $headers = @{ 'User-Agent' = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
-            $archPattern = if ($Is64) { '(a/7z(\d{2})(\d{2})-x64\.exe)' } else { '(a/7z(\d{2})(\d{2})\.exe)' }
+            $ghPattern   = if ($Is64) { 'https://github\.com/ip7z/7zip/releases/download/v?(\d{2})\.(\d{2})/7z\d{4}-x64\.exe' } else { 'https://github\.com/ip7z/7zip/releases/download/v?(\d{2})\.(\d{2})/7z\d{4}\.exe' }
+            $orgPattern  = if ($Is64) { 'a/7z(\d{2})(\d{2})-x64\.exe' } else { 'a/7z(\d{2})(\d{2})\.exe' }
+            $bestCandidate = $null
+            $bestVer = New-Object System.Version(0, 0, 0)
 
-            # 优先从 7-Zip 官网下载页解析最新版本
+            # 1) 优先从 GitHub 官方发布页获取最新 tag（无 API 速率限制）
             try {
-                $resp = Invoke-WebRequest -Uri 'https://www.7-zip.org/download.html' -Headers $headers -UseBasicParsing -TimeoutSec 7
-                if ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 300 -and $resp.Content -match $archPattern) {
-                    $relPath = $matches[1]
-                    $verText = "$($matches[2]).$($matches[3])"
-                    $dlUrl = 'https://www.7-zip.org/' + $relPath
-                    $fName = [System.IO.Path]::GetFileName($relPath)
-                    return @{
-                        Ok          = $true
-                        Version     = $verText
-                        DownloadUrl = $dlUrl
-                        FileName    = $fName
-                        Source      = '7-zip.org'
-                    }
-                }
-            } catch {}
-
-            # 备选：从官方 GitHub Releases API 读取最新版本
-            try {
-                $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/ip7z/7zip/releases/latest' -Headers $headers -TimeoutSec 7
-                if ($rel -and $rel.tag_name) {
-                    $tag = ([string]$rel.tag_name).Trim().TrimStart('v', 'V')
-                    if ($tag -match '^(\d{2})\.(\d{2})$') {
-                        $verCode = "$($matches[1])$($matches[2])"
+                $ghResp = Invoke-WebRequest -Uri 'https://github.com/ip7z/7zip/releases/latest' -Headers $headers -MaximumRedirection 5 -UseBasicParsing -TimeoutSec 7
+                $finalUri = if ($ghResp.BaseResponse -and $ghResp.BaseResponse.ResponseUri) { [string]$ghResp.BaseResponse.ResponseUri.AbsoluteUri } else { "" }
+                if ($finalUri -match '/releases/tag/v?(\d{2})\.(\d{2})(?:\b|/|$)') {
+                    $maj = [int]$matches[1]; $min = [int]$matches[2]
+                    $vObj = New-Object System.Version($maj, $min, 0)
+                    if ($vObj -gt $bestVer) {
+                        $bestVer = $vObj
+                        $verTag = ('{0:00}.{1:00}' -f $maj, $min)
+                        $verCode = ('{0:00}{1:00}' -f $maj, $min)
                         $fName = if ($Is64) { "7z${verCode}-x64.exe" } else { "7z${verCode}.exe" }
-                        $dlUrl = "https://www.7-zip.org/a/$fName"
-                        return @{
+                        $bestCandidate = @{
                             Ok          = $true
-                            Version     = "$($matches[1]).$($matches[2])"
-                            DownloadUrl = $dlUrl
+                            Version     = $verTag
+                            DownloadUrl = "https://github.com/ip7z/7zip/releases/download/$verTag/$fName"
                             FileName    = $fName
                             Source      = 'github'
                         }
                     }
                 }
             } catch {}
+
+            # 2) 从 7-Zip 官网下载页提取全部 GitHub 与 a/ 链接，取版本号最高者
+            try {
+                $resp = Invoke-WebRequest -Uri 'https://www.7-zip.org/download.html' -Headers $headers -UseBasicParsing -TimeoutSec 7
+                if ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 300) {
+                    foreach ($m in [regex]::Matches($resp.Content, $ghPattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
+                        $maj = [int]$m.Groups[1].Value; $min = [int]$m.Groups[2].Value
+                        $vObj = New-Object System.Version($maj, $min, 0)
+                        if ($vObj -gt $bestVer) {
+                            $bestVer = $vObj
+                            $dlUrl = $m.Value
+                            $bestCandidate = @{
+                                Ok          = $true
+                                Version     = ('{0:00}.{1:00}' -f $maj, $min)
+                                DownloadUrl = $dlUrl
+                                FileName    = [System.IO.Path]::GetFileName(([Uri]$dlUrl).AbsolutePath)
+                                Source      = '7-zip.org'
+                            }
+                        }
+                    }
+                    foreach ($m in [regex]::Matches($resp.Content, $orgPattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
+                        $maj = [int]$m.Groups[1].Value; $min = [int]$m.Groups[2].Value
+                        $vObj = New-Object System.Version($maj, $min, 0)
+                        if ($vObj -gt $bestVer) {
+                            $bestVer = $vObj
+                            $relPath = $m.Value
+                            $bestCandidate = @{
+                                Ok          = $true
+                                Version     = ('{0:00}.{1:00}' -f $maj, $min)
+                                DownloadUrl = 'https://www.7-zip.org/' + $relPath
+                                FileName    = [System.IO.Path]::GetFileName($relPath)
+                                Source      = '7-zip.org'
+                            }
+                        }
+                    }
+                }
+            } catch {}
+
+            if ($null -ne $bestCandidate) {
+                return $bestCandidate
+            }
 
             return @{ Ok = $false }
         }
@@ -390,6 +446,39 @@ function Get-Official7zSha256ForUpdate {
     if ($FileName -match '^7z(\d{2})(\d{2})(?:-|\.)') {
         $verTag = "$($matches[1]).$($matches[2])"
     }
+    $lastReason = '未能找到该版本的官方 SHA-256 摘要'
+
+    # 1) 优先从 GitHub 网页版 expanded_assets 读取（不占 API 速率配额）
+    if (-not [string]::IsNullOrWhiteSpace($verTag)) {
+        try {
+            $htmlUrl = "https://github.com/ip7z/7zip/releases/expanded_assets/$verTag"
+            $resp = Invoke-WebRequest -Uri $htmlUrl -Headers $Headers -UseBasicParsing -TimeoutSec 12
+            $foundInCard = $false
+            foreach ($card in [regex]::Matches($resp.Content, '(?is)<li\b[^>]*>([\s\S]*?)</li>')) {
+                $cardHtml = $card.Groups[1].Value
+                if ($cardHtml -match ('(?i)\b' + [regex]::Escape($FileName) + '(?:\b|"|<|\s)')) {
+                    $foundInCard = $true
+                    if ($cardHtml -match '(?i)sha256:([0-9a-f]{64})') {
+                        return @{ Hash = $matches[1].ToUpperInvariant(); Reason = 'ok' }
+                    }
+                    break
+                }
+            }
+            if (-not $foundInCard) {
+                $lastReason = "GitHub 发布页（$verTag）可访问，但未包含 $FileName 的 sha256 摘要（旧版本通常无摘要字段）"
+            }
+        } catch {
+            $statusCode = $null
+            try { if ($_.Exception.Response) { $statusCode = [int]$_.Exception.Response.StatusCode } } catch {}
+            if ($statusCode -eq 403 -or $statusCode -eq 429) {
+                $lastReason = "GitHub 请求受限（HTTP $statusCode）"
+            } else {
+                $lastReason = "GitHub 发布页访问失败：$($_.Exception.Message)"
+            }
+        }
+    }
+
+    # 2) 回退：GitHub Releases REST API
     $apiUrls = New-Object 'System.Collections.Generic.List[string]'
     if (-not [string]::IsNullOrWhiteSpace($verTag)) {
         $apiUrls.Add("https://api.github.com/repos/ip7z/7zip/releases/tags/$verTag")
@@ -404,25 +493,24 @@ function Get-Official7zSha256ForUpdate {
                     if ([string]::Equals([string]$asset.name, $FileName, [StringComparison]::OrdinalIgnoreCase)) {
                         $digest = [string]$asset.digest
                         if ($digest -match '(?i)^sha256:([0-9a-f]{64})$') {
-                            return $matches[1].ToUpperInvariant()
+                            return @{ Hash = $matches[1].ToUpperInvariant(); Reason = 'ok' }
+                        } else {
+                            $lastReason = "GitHub API 已返回 $FileName，但该版本未提供 digest 字段（旧版本通常无 SHA-256 摘要）"
                         }
                     }
                 }
             }
-        } catch {}
-    }
-
-    if (-not [string]::IsNullOrWhiteSpace($verTag)) {
-        try {
-            $htmlUrl = "https://github.com/ip7z/7zip/releases/expanded_assets/$verTag"
-            $resp = Invoke-WebRequest -Uri $htmlUrl -Headers $Headers -UseBasicParsing -TimeoutSec 12
-            $pattern = [regex]::Escape($FileName) + '[\s\S]{0,600}?sha256:([0-9a-fA-F]{64})'
-            if ($resp.Content -match $pattern) {
-                return $matches[1].ToUpperInvariant()
+        } catch {
+            $statusCode = $null
+            try { if ($_.Exception.Response) { $statusCode = [int]$_.Exception.Response.StatusCode } } catch {}
+            if ($statusCode -eq 403 -or $statusCode -eq 429) {
+                $lastReason = "GitHub API 触发速率限制（HTTP $statusCode，未登录每小时限 60 次）"
+            } else {
+                $lastReason = "GitHub API 访问失败：$($_.Exception.Message)"
             }
-        } catch {}
+        }
     }
-    return $null
+    return @{ Hash = $null; Reason = $lastReason }
 }
 
 function Invoke-7zOfficialUpdate {
@@ -438,19 +526,173 @@ function Invoke-7zOfficialUpdate {
 
     $uriObj = $null
     try { $uriObj = [Uri]$DownloadUrl } catch { return @{ Success = $false; Message = "下载地址无效：$DownloadUrl" } }
-    if ($uriObj.Scheme -ne 'https' -or -not [string]::Equals($uriObj.Host, 'www.7-zip.org', [StringComparison]::OrdinalIgnoreCase)) {
-        return @{ Success = $false; Message = "下载地址非 7-Zip 官网 HTTPS 源（$DownloadUrl），已拒绝更新。" }
+    $isTrustedOrg = [string]::Equals($uriObj.Host, 'www.7-zip.org', [StringComparison]::OrdinalIgnoreCase) -and $uriObj.AbsolutePath.StartsWith('/a/', [StringComparison]::OrdinalIgnoreCase)
+    $isTrustedGh  = [string]::Equals($uriObj.Host, 'github.com', [StringComparison]::OrdinalIgnoreCase) -and $uriObj.AbsolutePath.StartsWith('/ip7z/7zip/releases/download/', [StringComparison]::OrdinalIgnoreCase)
+    if ($uriObj.Scheme -ne 'https' -or -not ($isTrustedOrg -or $isTrustedGh)) {
+        return @{ Success = $false; Message = "下载地址非官方可信 HTTPS 源（$DownloadUrl），已拒绝更新。" }
+    }
+
+    $smallUpFont = New-Object System.Drawing.Font("Microsoft YaHei UI", 8.5)
+    $upForm = New-Object System.Windows.Forms.Form
+    $upForm.Text = "正在更新 7-Zip $TargetVersion"
+    $upForm.ClientSize = New-Object System.Drawing.Size(440, 146)
+    $upForm.StartPosition = "CenterScreen"
+    $upForm.TopMost = $true
+    $upForm.FormBorderStyle = "FixedDialog"
+    $upForm.MaximizeBox = $false
+    $upForm.MinimizeBox = $false
+    $upForm.Font = $script:uiFont
+    $upForm.BackColor = [System.Drawing.Color]::FromArgb(248, 249, 251)
+
+    $lblStep = New-Object System.Windows.Forms.Label
+    $lblStep.Location = New-Object System.Drawing.Point(20, 16)
+    $lblStep.Size = New-Object System.Drawing.Size(400, 24)
+    $lblStep.ForeColor = [System.Drawing.Color]::FromArgb(31, 41, 55)
+    $lblStep.Text = "[1/4] 正在准备下载 $FileName..."
+    $upForm.Controls.Add($lblStep)
+
+    $pb = New-Object System.Windows.Forms.ProgressBar
+    $pb.Location = New-Object System.Drawing.Point(20, 48)
+    $pb.Size = New-Object System.Drawing.Size(400, 20)
+    $pb.Style = [System.Windows.Forms.ProgressBarStyle]::Marquee
+    $pb.MarqueeAnimationSpeed = 25
+    $upForm.Controls.Add($pb)
+
+    $lblDetail = New-Object System.Windows.Forms.Label
+    $lblDetail.Location = New-Object System.Drawing.Point(20, 74)
+    $lblDetail.Size = New-Object System.Drawing.Size(400, 22)
+    $lblDetail.Font = $smallUpFont
+    $lblDetail.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $lblDetail.Text = "正在连接 7-Zip 官网..."
+    $upForm.Controls.Add($lblDetail)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Location = New-Object System.Drawing.Point(324, 102)
+    $btnCancel.Size = New-Object System.Drawing.Size(96, 30)
+    $btnCancel.Text = "取消"
+    Apply-ModernButtonStyle -Button $btnCancel -Variant 'Danger'
+    $upForm.Controls.Add($btnCancel)
+
+    $upState = @{ Cancelled = $false; AllowClose = $false }
+    $btnCancel.Add_Click({
+        $upState.Cancelled = $true
+        $btnCancel.Enabled = $false
+        $lblDetail.Text = "正在取消..."
+    })
+    $upForm.Add_FormClosing({
+        param($sender, $e)
+        if (-not $upState.AllowClose) {
+            $e.Cancel = $true
+            $upState.Cancelled = $true
+            $btnCancel.Enabled = $false
+            $lblDetail.Text = "正在取消..."
+        }
+    })
+
+    $setStep = {
+        param([string]$Step, [string]$Detail, [int]$Percent = -1)
+        $lblStep.Text = $Step
+        $lblDetail.Text = $Detail
+        if ($Percent -ge 0 -and $Percent -le 100) {
+            if ($pb.Style -ne [System.Windows.Forms.ProgressBarStyle]::Continuous) {
+                $pb.Style = [System.Windows.Forms.ProgressBarStyle]::Continuous
+            }
+            $pb.Value = $Percent
+        } else {
+            if ($pb.Style -ne [System.Windows.Forms.ProgressBarStyle]::Marquee) {
+                $pb.Style = [System.Windows.Forms.ProgressBarStyle]::Marquee
+            }
+        }
+        [System.Windows.Forms.Application]::DoEvents()
     }
 
     $headers = @{ 'User-Agent' = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
-    $installer = Join-Path ([System.IO.Path]::GetTempPath()) ("7z-update-" + [guid]::NewGuid().ToString("N") + ".exe")
+    $installerDir = Join-Path ([System.IO.Path]::GetTempPath()) ("quicker_7z_upd_" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $installerDir -Force -ErrorAction Stop | Out-Null
+    $installer = Join-Path $installerDir $FileName
+    $wc = $null
     try {
-        Invoke-WebRequest -Uri $DownloadUrl -OutFile $installer -Headers $headers -UseBasicParsing -TimeoutSec 60
+        $upForm.Show()
+        $upForm.Activate()
+        [System.Windows.Forms.Application]::DoEvents()
+
+        # 1. 主线程分块流式下载（彻底避免 PowerShell 5.1 后台事件回调无 Runspace 崩溃）
+        $req = $null; $resp = $null; $inStream = $null; $outStream = $null
+        try {
+            & $setStep -Step "[1/4] 正在下载 $FileName..." -Detail "正在建立 HTTPS 连接..." -Percent -1
+            $req = [System.Net.HttpWebRequest]::Create([Uri]$DownloadUrl)
+            $req.Method = 'GET'
+            $req.UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
+            $req.AllowAutoRedirect = $true
+            $req.MaximumAutomaticRedirections = 10
+            $req.Timeout = 15000
+            $req.ReadWriteTimeout = 25000
+
+            $resp = $req.GetResponse()
+            $finalUri = $resp.ResponseUri
+            $finalHost = if ($finalUri) { [string]$finalUri.Host } else { '' }
+            $finalPath = if ($finalUri) { [string]$finalUri.AbsolutePath } else { '' }
+            $okFinalOrg = [string]::Equals($finalHost, 'www.7-zip.org', [StringComparison]::OrdinalIgnoreCase) -and $finalPath.StartsWith('/a/', [StringComparison]::OrdinalIgnoreCase)
+            $okFinalGh  = [string]::Equals($finalHost, 'github.com', [StringComparison]::OrdinalIgnoreCase) -and $finalPath.StartsWith('/ip7z/7zip/releases/download/', [StringComparison]::OrdinalIgnoreCase)
+            $okFinalCdn = $finalHost.EndsWith('.githubusercontent.com', [StringComparison]::OrdinalIgnoreCase)
+            if ($null -eq $finalUri -or $finalUri.Scheme -ne 'https' -or -not ($okFinalOrg -or $okFinalGh -or $okFinalCdn)) {
+                return @{ Success = $false; Message = "重定向后的最终下载地址不在官方 HTTPS 白名单内（$finalUri），已拒绝更新。" }
+            }
+            $maxBytes = [int64](25 * 1024 * 1024)
+            $totalBytes = [int64]$resp.ContentLength
+            if ($totalBytes -gt $maxBytes) {
+                return @{ Success = $false; Message = "安装包大小异常（$totalBytes 字节，超过 25 MB 上限），已拒绝更新。" }
+            }
+            $inStream = $resp.GetResponseStream()
+            $outStream = [System.IO.File]::Create($installer)
+
+            $buffer = New-Object byte[] 16384
+            $received = [int64]0
+            $lastUiTick = [DateTime]::UtcNow
+            $startTime = [DateTime]::UtcNow
+
+            while ($true) {
+                if ($upState.Cancelled) {
+                    return @{ Success = $false; Message = "已取消更新下载。" }
+                }
+                $read = $inStream.Read($buffer, 0, $buffer.Length)
+                if ($read -le 0) { break }
+                $received += $read
+                if ($received -gt $maxBytes) {
+                    return @{ Success = $false; Message = "下载数据超过 25 MB 安全上限，已自动中止。" }
+                }
+                $outStream.Write($buffer, 0, $read)
+
+                $now = [DateTime]::UtcNow
+                if (($now - $lastUiTick).TotalMilliseconds -ge 80) {
+                    $lastUiTick = $now
+                    $recMB = [Math]::Round($received / 1MB, 2)
+                    $elapsed = [Math]::Max(0.2, ($now - $startTime).TotalSeconds)
+                    $speedKB = [Math]::Round(($received / 1KB) / $elapsed, 0)
+                    if ($totalBytes -gt 0) {
+                        $totMB = [Math]::Round($totalBytes / 1MB, 2)
+                        $pct = [int][Math]::Min(100, [Math]::Max(0, [Math]::Round(($received * 100.0) / $totalBytes)))
+                        & $setStep -Step "[1/4] 正在下载 $FileName..." -Detail ("已下载 {0:0.00} MB / {1:0.00} MB（{2}%，{3} KB/s）" -f $recMB, $totMB, $pct, $speedKB) -Percent $pct
+                    } else {
+                        & $setStep -Step "[1/4] 正在下载 $FileName..." -Detail ("已下载 {0:0.00} MB（{1} KB/s）" -f $recMB, $speedKB) -Percent -1
+                    }
+                }
+            }
+            $outStream.Flush()
+            if ($totalBytes -gt 0 -and $received -lt $totalBytes) {
+                return @{ Success = $false; Message = "下载未完成（仅接收 $received / $totalBytes 字节），请检查网络连接后重试。" }
+            }
+        } finally {
+            try { if ($null -ne $outStream) { $outStream.Close(); $outStream.Dispose() } } catch {}
+            try { if ($null -ne $inStream) { $inStream.Close(); $inStream.Dispose() } } catch {}
+            try { if ($null -ne $resp) { $resp.Close(); $resp.Dispose() } } catch {}
+        }
         if (-not (Test-Path -LiteralPath $installer -PathType Leaf) -or (Get-Item -LiteralPath $installer).Length -lt 500KB) {
             return @{ Success = $false; Message = "安装包下载不完整，请检查网络连接后重试。" }
         }
 
-        # 1. PE/MZ 文件头校验
+        # 2. PE/MZ 文件头与数字签名校验
+        & $setStep -Step "[2/4] 正在校验安装包与数字签名..." -Detail "正在检查 PE/MZ 文件头与发布者签名..." -Percent 100
         $fs = [System.IO.File]::OpenRead($installer)
         try {
             $b0 = $fs.ReadByte()
@@ -461,44 +703,64 @@ function Invoke-7zOfficialUpdate {
         if ($b0 -ne 0x4D -or $b1 -ne 0x5A) {
             return @{ Success = $false; Message = "下载文件不是有效的 Windows 安装程序（非 PE/MZ 格式）。" }
         }
-
-        # 2. 数字签名校验
         $sig = Get-AuthenticodeSignature -LiteralPath $installer -ErrorAction Stop
-        if ([string]$sig.Status -ne 'NotSigned') {
+        $sigStatus = [string]$sig.Status
+        $sigTrustedValid = $false
+        if ($sigStatus -ne 'NotSigned') {
             $subject = if ($sig.SignerCertificate) { [string]$sig.SignerCertificate.Subject } else { '无签名证书' }
-            $isValidStatus = ([string]$sig.Status -eq 'Valid')
             $isIgorPavlov = ($null -ne $sig.SignerCertificate) -and ($subject -match '(?i)(?:^|,\s*)CN\s*=\s*"?Igor\s+Pavlov"?(?:\s*,|$)')
-            if (-not ($isValidStatus -and $isIgorPavlov)) {
-                return @{ Success = $false; Message = "安装包数字签名异常（状态：$($sig.Status)；发布者：$subject），已拒绝安装。" }
+            if ($sigStatus -eq 'Valid' -and $isIgorPavlov) {
+                $sigTrustedValid = $true
+            } else {
+                return @{ Success = $false; Message = "安装包数字签名异常（状态：$sigStatus；发布者：$subject），已拒绝安装。" }
             }
         }
 
-        # 3. 官方 SHA-256 哈希核验
+        # 3. 官方 SHA-256 哈希核验（NotSigned 安装包必须通过官方 SHA-256，否则严格失败关闭）
+        & $setStep -Step "[3/4] 正在核对官方 SHA-256 哈希值..." -Detail "正在访问 GitHub 官方发布页比对哈希..." -Percent -1
         $actualHash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToUpperInvariant()
-        $officialHash = Get-Official7zSha256ForUpdate -FileName $FileName -Headers $headers
+        $shaInfo = Get-Official7zSha256ForUpdate -FileName $FileName -Headers $headers
+        $officialHash = if ($shaInfo) { $shaInfo.Hash } else { $null }
+        $shaReason = if ($shaInfo -and $shaInfo.Reason) { $shaInfo.Reason } else { '未获取到官方 SHA-256 摘要' }
         if (-not [string]::IsNullOrWhiteSpace($officialHash)) {
             if (-not [string]::Equals($actualHash, $officialHash, [StringComparison]::OrdinalIgnoreCase)) {
                 return @{ Success = $false; Message = "安装包 SHA-256 校验未通过，已中止更新。`r`n官方值：$officialHash`r`n实际值：$actualHash" }
             }
-        } else {
-            $askMsg = "已从 7-Zip 官网 HTTPS 下载 $FileName（SHA-256：$actualHash），但当前无法连接 GitHub 官方发布页核对哈希值。`r`n`r`n是否仍继续安装更新？"
+        } elseif ($sigTrustedValid) {
+            $askMsg = "已从官方 HTTPS 下载 $FileName，且通过 Igor Pavlov 数字签名校验，但未能获取 GitHub SHA-256 摘要。`r`n原因：$shaReason`r`n`r`n是否仍继续安装更新？"
             $ans = Show-TopMessage -Message $askMsg -Title "SHA-256 核验提示" -Buttons ([System.Windows.Forms.MessageBoxButtons]::YesNo) -Icon ([System.Windows.Forms.MessageBoxIcon]::Warning)
             if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) {
                 return @{ Success = $false; Message = "未能核对官方 SHA-256 哈希值，已取消更新。" }
             }
+        } else {
+            return @{ Success = $false; Message = "安装包未包含有效数字签名（NotSigned），且无法从 GitHub 核对官方 SHA-256 摘要，已按安全策略中止更新。`r`n原因：$shaReason" }
         }
 
-        # 4. 静默管理员安装
-        $proc = Start-Process -FilePath $installer -ArgumentList '/S' -Verb RunAs -Wait -PassThru
-        if ($null -eq $proc -or $proc.ExitCode -ne 0) {
-            $code = if ($proc) { $proc.ExitCode } else { 'unknown' }
-            return @{ Success = $false; Message = "7-Zip 安装程序返回异常退出码：$code" }
+        # 4. 静默管理员安装（提示留意任务栏 UAC）
+        & $setStep -Step "[4/4] 正在安装 7-Zip $TargetVersion..." -Detail "请留意弹出的 UAC 管理员授权窗口（若未弹出请查看任务栏闪烁图标）" -Percent -1
+        $btnCancel.Enabled = $false
+        $proc = Start-Process -FilePath $installer -ArgumentList '/S' -Verb RunAs -PassThru
+        if ($null -eq $proc) {
+            return @{ Success = $false; Message = "无法启动 7-Zip 安装程序。" }
+        }
+        while (-not $proc.HasExited) {
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 150
+        }
+        if ($proc.ExitCode -ne 0) {
+            return @{ Success = $false; Message = "7-Zip 安装程序返回异常退出码：$($proc.ExitCode)" }
         }
         return @{ Success = $true; Message = "已成功更新至 7-Zip $TargetVersion。" }
     } catch {
         return @{ Success = $false; Message = "更新失败：$($_.Exception.Message)" }
     } finally {
-        if (Test-Path -LiteralPath $installer -PathType Leaf) {
+        $upState.AllowClose = $true
+        try { if ($null -ne $wc) { $wc.Dispose() } } catch {}
+        try { $upForm.Close(); $upForm.Dispose() } catch {}
+        try { $smallUpFont.Dispose() } catch {}
+        if ($null -ne $installerDir -and (Test-Path -LiteralPath $installerDir -PathType Container)) {
+            Remove-Item -LiteralPath $installerDir -Recurse -Force -ErrorAction SilentlyContinue
+        } elseif (Test-Path -LiteralPath $installer -PathType Leaf) {
             Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
         }
     }
@@ -2102,12 +2364,27 @@ public static class Quicker7zProcessControl
 
     function Remove-PermanentDir {
         param([string]$TargetPath)
-        if (-not [string]::IsNullOrEmpty($TargetPath) -and (Test-Path -LiteralPath $TargetPath)) {
-            Get-ChildItem -LiteralPath $TargetPath -Force -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
-                try { $_.Attributes = 'Normal' } catch {}
+        if ([string]::IsNullOrWhiteSpace($TargetPath)) { return }
+        $full = Normalize-SafePath -Path $TargetPath
+        $root = [System.IO.Path]::GetPathRoot($full)
+        if ([string]::IsNullOrEmpty($full) -or (-not [string]::IsNullOrEmpty($root) -and [string]::Equals($full, $root, [StringComparison]::OrdinalIgnoreCase))) {
+            throw "安全拦截：禁止递归删除根目录（$TargetPath）。"
+        }
+        if (Test-Path -LiteralPath $full) {
+            $itemObj = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
+            if ($null -ne $itemObj -and (($itemObj.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)) {
+                Remove-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
+                return
             }
-            try { (Get-Item -LiteralPath $TargetPath -Force).Attributes = 'Normal' } catch {}
-            Remove-Item -LiteralPath $TargetPath -Recurse -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath $full -Force -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+                try {
+                    if (($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                        $_.Attributes = 'Normal'
+                    }
+                } catch {}
+            }
+            try { if ($null -ne $itemObj) { $itemObj.Attributes = 'Normal' } } catch {}
+            Remove-Item -LiteralPath $full -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 
@@ -2132,21 +2409,81 @@ public static class Quicker7zProcessControl
         return $Opts.Format
     }
 
-    function Remove-ArchiveAndVolumes {
+    function Get-ArchiveAndVolumeSnapshot {
         param(
             [string]$OutDir,
             [string]$BaseName,
             [string]$ExtName
         )
+        $set = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        if ([string]::IsNullOrWhiteSpace($OutDir) -or -not (Test-Path -LiteralPath $OutDir -PathType Container)) { return $set }
         $singlePath = Join-Path $OutDir "$BaseName.$ExtName"
         if (Test-Path -LiteralPath $singlePath -PathType Leaf) {
-            Remove-Item -LiteralPath $singlePath -Force -ErrorAction SilentlyContinue
+            [void]$set.Add([System.IO.Path]::GetFullPath($singlePath))
         }
         $volumePattern = '^' + [regex]::Escape("$BaseName.$ExtName.") + '[0-9]{3,}$'
         try {
             foreach ($fp in [System.IO.Directory]::EnumerateFiles($OutDir)) {
                 if ([System.IO.Path]::GetFileName($fp) -match $volumePattern) {
-                    Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue
+                    [void]$set.Add([System.IO.Path]::GetFullPath($fp))
+                }
+            }
+        } catch {}
+        return $set
+    }
+
+    function Test-ArchiveIntegrityQuick {
+        param([string]$OutDir, [string]$BaseName, [string]$ExtName)
+        $archivePath = Join-Path $OutDir "$BaseName.$ExtName"
+        if (-not (Test-Path -LiteralPath $archivePath -PathType Leaf)) {
+            $firstVol = Join-Path $OutDir "$BaseName.$ExtName.001"
+            if (Test-Path -LiteralPath $firstVol -PathType Leaf) {
+                $archivePath = $firstVol
+            } else {
+                return $false
+            }
+        }
+        try {
+            if ((Get-Item -LiteralPath $archivePath -Force -ErrorAction Stop).Length -le 0) { return $false }
+        } catch { return $false }
+        $testArgs = @('t', '-y', '-bso0', '-bse0', $archivePath)
+        try {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $z7
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $psi.Arguments = ($testArgs | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '"') + '"' } else { $_ } }) -join ' '
+            $tp = [System.Diagnostics.Process]::Start($psi)
+            if ($null -eq $tp) { return $false }
+            $tp.WaitForExit()
+            return ($tp.ExitCode -eq 0)
+        } catch {
+            return $false
+        }
+    }
+
+    function Remove-ArchiveAndVolumes {
+        param(
+            [string]$OutDir,
+            [string]$BaseName,
+            [string]$ExtName,
+            [System.Collections.Generic.HashSet[string]]$PreExistingSet = $null
+        )
+        $singlePath = Join-Path $OutDir "$BaseName.$ExtName"
+        if (Test-Path -LiteralPath $singlePath -PathType Leaf) {
+            $spFull = [System.IO.Path]::GetFullPath($singlePath)
+            if ($null -eq $PreExistingSet -or -not $PreExistingSet.Contains($spFull)) {
+                Remove-Item -LiteralPath $spFull -Force -ErrorAction SilentlyContinue
+            }
+        }
+        $volumePattern = '^' + [regex]::Escape("$BaseName.$ExtName.") + '[0-9]{3,}$'
+        try {
+            foreach ($fp in [System.IO.Directory]::EnumerateFiles($OutDir)) {
+                if ([System.IO.Path]::GetFileName($fp) -match $volumePattern) {
+                    $fpFull = [System.IO.Path]::GetFullPath($fp)
+                    if ($null -eq $PreExistingSet -or -not $PreExistingSet.Contains($fpFull)) {
+                        Remove-Item -LiteralPath $fpFull -Force -ErrorAction SilentlyContinue
+                    }
                 }
             }
         } catch {}
@@ -2563,7 +2900,7 @@ public static class Quicker7zProcessControl
         }
     }
 
-    $firstPath = $files[0].FullName.TrimEnd('\')
+    $firstPath = (Normalize-SafePath -Path $files[0].FullName)
     $outDir = Get-SafeParentDir -Path $firstPath
 
     $zipOpts = $null
@@ -2940,16 +3277,26 @@ public static class Quicker7zProcessControl
             [string]$StageDir,
             [string]$MergeDir
         )
-        $stageNorm = [System.IO.Path]::GetFullPath($StageDir).TrimEnd('\')
-        $mergeNorm = [System.IO.Path]::GetFullPath($MergeDir)
+        $stageNorm = Normalize-SafePath -Path $StageDir
+        $mergeNorm = Normalize-SafePath -Path $MergeDir
         if (-not (Test-Path -LiteralPath $stageNorm -PathType Container)) {
             throw "临时解压目录不存在：$stageNorm"
         }
         if (-not (Test-Path -LiteralPath $mergeNorm -PathType Container)) {
             New-Item -ItemType Directory -Path $mergeNorm -Force -ErrorAction Stop | Out-Null
         }
+        $mergeObj = Get-Item -LiteralPath $mergeNorm -Force -ErrorAction Stop
+        if (($mergeObj.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "安全拦截：合并目标目录本身为符号链接/重解析点（$mergeNorm）。"
+        }
+        $mergePrefix = if ($mergeNorm.EndsWith('')) { $mergeNorm } else { $mergeNorm + '' }
 
         $stageItems = @(Get-ChildItem -LiteralPath $stageNorm -Force -Recurse -ErrorAction Stop | Sort-Object { $_.FullName.Length }, FullName)
+        foreach ($si in $stageItems) {
+            if (($si.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "安全拦截：压缩包内包含符号链接/重解析点条目（$($si.Name)），已拒绝合并解压。"
+            }
+        }
         $conflicts = New-Object System.Collections.Generic.List[string]
         foreach ($stageItem in $stageItems) {
             $relativePath = $stageItem.FullName.Substring($stageNorm.Length).TrimStart('\')
@@ -2983,10 +3330,13 @@ public static class Quicker7zProcessControl
         }
 
         $pathMap = @{}
+        $createdDirs = New-Object System.Collections.Generic.List[string]
+        $movedFiles = New-Object System.Collections.Generic.List[hashtable]
         $extractedFileCount = 0
         $createdDirCount = 0
         $renamedCount = 0
         $skippedCount = 0
+        try {
         foreach ($stageItem in $stageItems) {
             $relativePath = $stageItem.FullName.Substring($stageNorm.Length).TrimStart('\')
             $relativeParent = Split-Path -Parent $relativePath
@@ -3015,8 +3365,13 @@ public static class Quicker7zProcessControl
                         $renamedCount++
                     }
                 }
-                if (-not (Test-Path -LiteralPath $targetPath -PathType Container)) {
-                    New-Item -ItemType Directory -Path $targetPath -ErrorAction Stop | Out-Null
+                $tpNorm = [System.IO.Path]::GetFullPath($targetPath)
+                if (-not $tpNorm.StartsWith($mergePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "安全拦截：检测到越界目标路径（$tpNorm）。"
+                }
+                if (-not (Test-Path -LiteralPath $tpNorm -PathType Container)) {
+                    New-Item -ItemType Directory -Path $tpNorm -ErrorAction Stop | Out-Null
+                    $createdDirs.Add($tpNorm)
                     $createdDirCount++
                 }
                 $pathMap[$relativePath] = $targetPath
@@ -3037,10 +3392,44 @@ public static class Quicker7zProcessControl
                 if (-not (Test-Path -LiteralPath $targetParent -PathType Container)) {
                     New-Item -ItemType Directory -Path $targetParent -Force -ErrorAction Stop | Out-Null
                 }
-                [System.IO.File]::Move($stageItem.FullName, $targetPath)
+                $tpFileNorm = [System.IO.Path]::GetFullPath($targetPath)
+                if (-not $tpFileNorm.StartsWith($mergePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "安全拦截：检测到越界目标文件路径（$tpFileNorm）。"
+                }
+                [System.IO.File]::Move($stageItem.FullName, $tpFileNorm)
+                $movedFiles.Add(@{ Src = $stageItem.FullName; Dst = $tpFileNorm })
                 $extractedFileCount++
             }
         }
+        } catch {
+            $moveErr = $_.Exception.Message
+            $rbFails = New-Object System.Collections.Generic.List[string]
+            for ($ri = $movedFiles.Count - 1; $ri -ge 0; $ri--) {
+                $mv = $movedFiles[$ri]
+                try {
+                    if (Test-Path -LiteralPath $mv.Dst -PathType Leaf) {
+                        Move-Item -LiteralPath $mv.Dst -Destination $mv.Src -Force -ErrorAction Stop
+                    }
+                } catch {
+                    $rbFails.Add($mv.Dst)
+                }
+            }
+            for ($di = $createdDirs.Count - 1; $di -ge 0; $di--) {
+                $cd = $createdDirs[$di]
+                try {
+                    if ((Test-Path -LiteralPath $cd -PathType Container) -and (@(Get-ChildItem -LiteralPath $cd -Force -ErrorAction SilentlyContinue).Count -eq 0)) {
+                        Remove-Item -LiteralPath $cd -Force -ErrorAction Stop
+                    }
+                } catch {
+                    $rbFails.Add($cd)
+                }
+            }
+            if ($rbFails.Count -gt 0) {
+                throw "$moveErr（回滚未完全清理的残留路径：$($rbFails -join '; ')）"
+            }
+            throw $moveErr
+        }
+
         return @{
             Cancelled      = $false
             ExtractedFiles = $extractedFileCount
@@ -3116,6 +3505,7 @@ public static class Quicker7zProcessControl
 
                     if ($applyBatchPwd -and (-not [string]::IsNullOrEmpty($batchPwd))) {
                         $usedBatchThisItem = $true
+                        $itemPreSnapshot = Get-ArchiveAndVolumeSnapshot -OutDir $itemDir -BaseName $targetBase -ExtName $extName
                         $runRes = Invoke-7zProcess -ExePath $z7 -ArgumentList @("x", $fullPath, "-o$stageDir", "-sccWIN", "-y", ("-p" + $batchPwd))
                         $last7zOutput = $runRes.Output
                         $extractExitCode = $runRes.ExitCode
@@ -3323,31 +3713,35 @@ public static class Quicker7zProcessControl
                     if ($script:isStopped) {
                         Remove-ArchiveAndVolumes -OutDir $outDir -BaseName $archiveBase -ExtName $extName
                         foreach ($vIdx in $validIndices) {
-                            $vName = Split-Path -Leaf ($files[$vIdx - 1].FullName.TrimEnd('\'))
+                            $vName = Split-Path -Leaf ((Normalize-SafePath -Path $files[$vIdx - 1].FullName))
                             $msg = "$cancelMark $reasonStopped"
                             Set-ProgressStatus -RowIndex $vIdx -StatusText $msg
                             Add-ResultRecord -TargetList $results -IndexText "$vIdx" -FileName $vName -StatusText $msg
                         }
                     } elseif ($zipExitCode -eq 0) {
                         $delFailCount = 0
+                        $verifyOk = $true
                         if ($zipOpts.DeleteSource) {
-                            foreach ($srcPath in $validTargets) {
-                                if (-not (Remove-PermanentTarget -TargetPath $srcPath)) {
-                                    $delFailCount++
+                            $verifyOk = Test-ArchiveIntegrityQuick -OutDir $outDir -BaseName $archiveBase -ExtName $extName
+                            if ($verifyOk) {
+                                foreach ($srcPath in $validTargets) {
+                                    if (-not (Remove-PermanentTarget -TargetPath $srcPath)) {
+                                        $delFailCount++
+                                    }
                                 }
                             }
                         }
-                        $okText = if ($delFailCount -gt 0) { "$okMark $reasonDelSrcErr" } else { $okMark }
+                        $okText = if (-not $verifyOk) { "$okMark 压缩包完整性复核未通过，已保留源文件" } elseif ($delFailCount -gt 0) { "$okMark $reasonDelSrcErr" } else { $okMark }
                         foreach ($vIdx in $validIndices) {
-                            $vName = Split-Path -Leaf ($files[$vIdx - 1].FullName.TrimEnd('\'))
+                            $vName = Split-Path -Leaf ((Normalize-SafePath -Path $files[$vIdx - 1].FullName))
                             Set-ProgressStatus -RowIndex $vIdx -StatusText $okText
                             Add-ResultRecord -TargetList $results -IndexText "$vIdx" -FileName $vName -StatusText $okText
                         }
                     } else {
-                        Remove-ArchiveAndVolumes -OutDir $outDir -BaseName $archiveBase -ExtName $extName
+                        Remove-ArchiveAndVolumes -OutDir $outDir -BaseName $archiveBase -ExtName $extName -PreExistingSet $singlePreSnapshot
                         $detailZipReason = Format-7zFailureReason -BaseReason $reasonZipErr -ExitCode $zipExitCode -OutputLines $last7zOutput
                         foreach ($vIdx in $validIndices) {
-                            $vName = Split-Path -Leaf ($files[$vIdx - 1].FullName.TrimEnd('\'))
+                            $vName = Split-Path -Leaf ((Normalize-SafePath -Path $files[$vIdx - 1].FullName))
                             $msg = "$errMark $detailZipReason"
                             Set-ProgressStatus -RowIndex $vIdx -StatusText $msg
                             Add-ResultRecord -TargetList $results -IndexText "$vIdx" -FileName $vName -StatusText $msg
@@ -3415,21 +3809,25 @@ public static class Quicker7zProcessControl
                         $zipExitCode = $runRes.ExitCode
 
                         if ($script:isStopped) {
-                            Remove-ArchiveAndVolumes -OutDir $itemDir -BaseName $targetBase -ExtName $extName
+                            Remove-ArchiveAndVolumes -OutDir $itemDir -BaseName $targetBase -ExtName $extName -PreExistingSet $itemPreSnapshot
                             Mark-RemainingAsStopped -StartIndex $idx
                             break
                         }
 
                         if ($zipExitCode -eq 0) {
                             $delOk = $true
+                            $verifyOk = $true
                             if ($zipOpts.DeleteSource) {
-                                $delOk = Remove-PermanentTarget -TargetPath $fullPath
+                                $verifyOk = Test-ArchiveIntegrityQuick -OutDir $itemDir -BaseName $targetBase -ExtName $extName
+                                if ($verifyOk) {
+                                    $delOk = Remove-PermanentTarget -TargetPath $fullPath
+                                }
                             }
-                            $okText = if ($delOk) { $okMark } else { "$okMark $reasonDelSrcErr" }
+                            $okText = if (-not $verifyOk) { "$okMark 压缩包完整性复核未通过，已保留源文件" } elseif ($delOk) { $okMark } else { "$okMark $reasonDelSrcErr" }
                             Set-ProgressStatus -RowIndex $idx -StatusText $okText
                             Add-ResultRecord -TargetList $results -IndexText "$idx" -FileName $itemName -StatusText $okText
                         } else {
-                            Remove-ArchiveAndVolumes -OutDir $itemDir -BaseName $targetBase -ExtName $extName
+                            Remove-ArchiveAndVolumes -OutDir $itemDir -BaseName $targetBase -ExtName $extName -PreExistingSet $itemPreSnapshot
                             $detailZipReason = Format-7zFailureReason -BaseReason $reasonZipErr -ExitCode $zipExitCode -OutputLines $last7zOutput
                             $msg = "$errMark $detailZipReason"
                             Set-ProgressStatus -RowIndex $idx -StatusText $msg
@@ -3479,5 +3877,6 @@ public static class Quicker7zProcessControl
 } finally {
     Stop-7zUpdateCheckAsync
     Remove-TempMergeListFile
-    try { if ($null -ne $script:uiFont) { $script:uiFont.Dispose() } } catch {}
+    try { if ($null -ne $script:uiBoldFont) { $script:uiBoldFont.Dispose(); $script:uiBoldFont = $null } } catch {}
+    try { if ($null -ne $script:uiFont) { $script:uiFont.Dispose(); $script:uiFont = $null } } catch {}
 }
